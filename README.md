@@ -18,7 +18,7 @@ This page answers it. It writes nothing to the kernel.
 | 2 | derive `webkitBase` / `libkernelBase` | the 14.02 offset table still resolves |
 | 3 | verify 15 WebKit gadgets | every ROP gadget is byte-identical, or where it moved to |
 | 4 | build the syscall gate | ring 3 can reach ring 0 syscall stubs |
-| 5 | scan libkernel for stubs | the reachable syscall surface |
+| 5 | scan libkernel for stubs | the reachable syscall surface, under both candidate bases |
 | 6 | call `getuid` / `getpid` / `thr_self` | the gate actually works |
 | 7 | print the syscall census | the kernel attack surface, as a list |
 | 8 | open `/dev/apm` once per node | does Afterglow's substrate still exist? |
@@ -40,8 +40,9 @@ A failure costs a page reload. Nothing is left armed.
 
 | Verdict | Meaning | Next step |
 |---|---|---|
-| `PROBE-PASS` | primitive landed, every gadget verified | 14.04 is a table port, not a rewrite |
-| `PROBE-WEBKIT-MOVED` | primitive landed, gadgets are elsewhere | the page prints the corrected RVAs — paste them into `PS4["14.04"]` |
+| `PROBE-PASS` | primitive landed, gadgets verified, syscalls return | 14.04 is a table port, not a rewrite |
+| `PROBE-WEBKIT-MOVED` | primitive landed, gadgets are elsewhere or one is unaccounted for | the page prints the corrected RVAs — paste them into `PS4["14.04"]` |
+| `PROBE-SYSCALL-FAIL` | gadgets verified, but no syscall returned | libkernel's base moved; the page prints both candidate bases and their stub counts |
 | `PROBE-PRIMITIVE-FAIL` | the WebKit bug itself was patched | a new userland bug is needed before any kernel work |
 
 When a gadget has moved, the page searches ±32 KiB for the exact byte pattern
@@ -118,7 +119,26 @@ carries the raw13g host substrate (MIT) and jordyidk's slopkit primitive.
 
 ## Status
 
-The page has been smoke-tested in Chromium: it parses, the modules resolve, and
-the failure path reports `PROBE-PRIMITIVE-FAIL` with zero console errors — which
-is the correct branch on a desktop browser. It has **not** been run on hardware
-yet.
+**Run on hardware.** PS4 on firmware 14.04, from the console's own browser:
+
+```
+READ-PRIMITIVE-PASS
+PRIMITIVE-OK
+libkernel realigned by 0x3d80
+webkitBase   80c844000
+libkernelBase 806aa8000
+15/15 WebKit gadgets verified at the 14.02 table addresses
+```
+
+The primitive lands on 14.04 and the WebKit gadgets have not moved. WebKit is
+unchanged between 14.02 and 14.04. That first run then stopped at stage 5 on a
+bug in this probe — it called `p.readInto`, which `installWindowP` did not
+publish. `mem.js` now publishes it (see `NOTICE.md`), and the scan logic is
+covered by `test-scan.mjs`, which runs offline in Node against a synthetic
+module image: stub discovery across chunk boundaries, gadget relocation inside
+the ±32 KiB span, the uniqueness rule, and the realigned-vs-raw base choice.
+
+The `libkernel realigned by 0x3d80` line is the open question. `k__error` is
+inherited from 13.52, and a 0x3d80 correction of that size suggests it moved.
+Stage 5 now scans both the realigned and the raw base and reports which one
+carries stubs, so the next run settles it.

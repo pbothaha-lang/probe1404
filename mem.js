@@ -884,6 +884,9 @@ export function installWindowP(c, options) {
     write4,
     write8,
     leakval,
+    /* [probe1404] bulk read, published so callers can scan a module in
+       0x100-byte window aims instead of one aim per 8 bytes. */
+    readInto,
   };
   globalThis.p = prim;
 

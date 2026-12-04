@@ -8,7 +8,7 @@ says exactly which parts.
 | File | Origin | Licence |
 |---|---|---|
 | `core.js` | [well0nez/afterglow-web](https://github.com/well0nez/afterglow-web) | AGPL-3.0 |
-| `mem.js` | same | AGPL-3.0 |
+| `mem.js` | same — see modification note below | AGPL-3.0 |
 | `int64.js` | same | AGPL-3.0 |
 | `ps4_offsets.js` | same | AGPL-3.0 |
 | `LICENSE` | same | AGPL-3.0 |
@@ -18,6 +18,27 @@ says exactly which parts.
 - the **raw13g** host substrate — MIT, see `LICENSE-raw13g`
 - the **slopkit** in-process primitive by jordyidk — the `establishPrimitive`
   and `installWindowP` machinery in `core.js` / `mem.js`
+
+### Modification to `mem.js`
+
+Upstream defines a bulk `readInto(dest, addr, count)` internally but does not
+publish it on the `window.p` object it installs. This project adds it to that
+object:
+
+```js
+const prim = {
+  read1, read2, read4, read8,
+  write1, write2, write4, write8,
+  leakval,
+  /* [probe1404] */
+  readInto,
+};
+```
+
+That is the only change to the file. It is a performance matter, not a
+correctness one: `readInto` moves one carrier window (0x100 bytes) per aim,
+while a loop over `read8` costs 32 times as many trips through the primitive.
+Scanning 0x40000 bytes of libkernel is 1,024 aims instead of 32,768.
 
 ## New in this project
 
