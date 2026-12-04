@@ -422,6 +422,50 @@ console.log("seedStubs");
     "got " + partial.stubs.size);
 }
 
+console.log("seed then sweep");
+{
+  /*
+     the 14.04 hardware result, reproduced offline: the base is correct, the
+     RVAs are stale, and every seeded read fails. the sweep has to recover.
+  */
+  const wanted = Array.from(planted, ([off, num]) => ["s" + num, num]);
+
+  /* planted is keyed by offset; the stub table is keyed by syscall number */
+  const liveTable = {};
+  for (const [off, num] of planted) liveTable[num] = off;
+
+  const staleTable = {};
+  for (const num in liveTable) staleTable[num] = liveTable[num] + 0x40; /* all wrong */
+
+  const seeded = seedStubs(
+    p,
+    [["13.52", staleTable]],
+    [["realigned", base]],
+    wanted,
+  );
+  check("stale table verifies nothing", seeded.stubs.size === 0,
+    "got " + seeded.stubs.size);
+
+  /* the merge stage 5 performs when seeding comes up short */
+  const swept = sweepStubs(p, base, MODULE_LEN);
+  const merged = new Map(seeded.stubs);
+  for (const [num, rva] of swept.found) if (!merged.has(num)) merged.set(num, rva);
+
+  check("sweep recovers every stub", merged.size === wanted.length,
+    "got " + merged.size + " of " + wanted.length);
+  check("recovered RVAs are the real ones",
+    merged.get(20) === liveTable[20] && merged.get(202) === liveTable[202],
+    "20->0x" + (merged.get(20) || 0).toString(16) +
+      " 202->0x" + (merged.get(202) || 0).toString(16));
+
+  /* and the merge must not overwrite a verified seed with a swept entry */
+  const good = seedStubs(p, [["native", liveTable]], [["realigned", base]], wanted);
+  const keep = new Map(good.stubs);
+  for (const [num, rva] of swept.found) if (!keep.has(num)) keep.set(num, rva);
+  check("merge preserves verified entries", keep.size === good.stubs.size,
+    "grew by " + (keep.size - good.stubs.size));
+}
+
 console.log("base selection");
 {
   /* the raw base is 0x3d80 too low -- exactly the realignment seen on 14.04 */

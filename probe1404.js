@@ -645,60 +645,55 @@ async function main() {
       (usedTable ? " (rva table: " + usedTable + ")" : ""),
   );
 
-  if (!stubs.size) {
-    say("    no stub matched under either base -- libkernel is not where the table says");
-    verdict("PROBE-SYSCALL-FAIL", "no syscall stub matched at either candidate base");
-    return;
+  /*
+      The hardware run that produced 0/5 settled something worth writing down:
+      the base is right, the RVAs moved. libkernel on 14.04 kept its address
+      and rearranged its guts, which is exactly why PS4["14.00"] blanked
+      k_stubs instead of inheriting 13.52's.
+
+      So seeding is the cheap path, not the only path. When it comes up short,
+      the sweep runs automatically -- over a window that is already known to be
+      readable on this firmware, not the inherited 0x40000 that killed two
+      earlier runs.
+
+      Run 2 read 0x00000..0x2ffff cleanly and found 298 stubs in it; the chunk
+      at 0x30000 is what took the process down. So 0x30000 is a measured
+      boundary, not a guess: the last byte of the window has been read on this
+      console without incident.
+  */
+  const SWEEP_SAFE = 0x30000;
+  let sweptOnce = false;
+
+  /* what the last run managed before it died, if it died in the sweep */
+  try {
+    const prev = localStorage.getItem(CHECKPOINT_KEY);
+    if (prev) {
+      const c = JSON.parse(prev);
+      if (c && c.phase === "scan") {
+        say(
+          "    previous run died sweeping at offset " + hex(c.o) +
+            " with " + c.stubs + " stubs -- that is the mapping edge",
+        );
+      } else if (c && c.phase === "done") {
+        say("    previous run finished its sweep (" + c.stubs + " stubs) and died after");
+        say("    so the crash was downstream of the sweep, not the window");
+      }
+    }
+  } catch (e) {
+    /* no storage, or a corrupt entry -- not worth failing a run over */
   }
 
-  /*
-      The full census is opt-in. It is the only part of this page that reads a
-      lot of memory it cannot prove is mapped, and it is what took the process
-      down twice. Off by default; available when the list is actually wanted.
-
-      No yield here, deliberately. Upstream only hands control back to the
-      event loop before the primitive is established; doing it while a forged
-      object is live gives the engine a chance to collect underneath it, and
-      both earlier crashes landed immediately after a yield. The sweep is
-      synchronous and checkpoints as it goes, so a crash still reports its
-      offset on the next load.
-  */
-  if (params.get("census") === "1") {
-    const scanLen = (function () {
-      const q = parseInt(params.get("scan") || "", 16);
-      if (q > 0 && q <= 0x100000) return q;
-      return 0x30000;
-    })();
-
-    /* what the last census managed before it died, if it died in here */
-    try {
-      const prev = localStorage.getItem(CHECKPOINT_KEY);
-      if (prev) {
-        const c = JSON.parse(prev);
-        if (c && c.phase === "scan") {
-          say(
-            "    previous census died at offset " + hex(c.o) +
-              " with " + c.stubs + " stubs -- that is the mapping edge",
-          );
-        } else if (c && c.phase === "done") {
-          say("    previous census finished (" + c.stubs + " stubs) and died after it");
-          say("    so the crash was downstream of the sweep, not the window");
-        }
-      }
-    } catch (e) {
-      /* no storage, or a corrupt entry -- not worth failing a run over */
-    }
-
+  function runSweep(base, len) {
     say("");
-    say("    census sweep: " + hex(scanLen) + " bytes from " + libkernelBase.toString());
-    say("    (reads memory the primitive cannot prove is mapped)");
-    const swept = sweepStubs(libkernelBase, scanLen);
-    for (let k = 0; k < swept.found.length; k++) {
-      if (!stubs.has(swept.found[k][0])) stubs.set(swept.found[k][0], swept.found[k][1]);
+    say("    sweep: " + hex(len) + " bytes from " + base.toString());
+    const r = sweepStubs(base, len);
+    for (let k = 0; k < r.found.length; k++) {
+      if (!stubs.has(r.found[k][0])) stubs.set(r.found[k][0], r.found[k][1]);
     }
+    sweptOnce = true;
     say(
-      "    sweep found " + swept.found.length + " stubs, census now " + stubs.size +
-        (swept.stoppedAt !== null ? ", stopped at " + hex(swept.stoppedAt) : ""),
+      "    found " + r.found.length + " stubs, total now " + stubs.size +
+        (r.stoppedAt !== null ? ", stopped at " + hex(r.stoppedAt) : ""),
     );
     try {
       localStorage.setItem(
@@ -708,6 +703,67 @@ async function main() {
     } catch (e) {
       /* nothing to do */
     }
+    return r;
+  }
+
+  if (stubs.size < wanted.length) {
+    runSweep(libkernelBase, SWEEP_SAFE);
+  }
+
+  if (!stubs.size) {
+    say("    no stub found by seeding or by sweeping -- libkernel is not here");
+    verdict("PROBE-SYSCALL-FAIL", "no syscall stub found at either candidate base");
+    return;
+  }
+
+  /*
+      The RVAs that actually resolved are the table fix. Printing them in a
+      paste-ready shape means the next build seeds from a correct table and
+      never has to sweep at all.
+  */
+  {
+    const resolved = [];
+    for (let k = 0; k < wanted.length; k++) {
+      const name = wanted[k];
+      const num = S[name];
+      const rva = stubs.get(num);
+      if (rva !== undefined) resolved.push([name, num, rva]);
+    }
+    if (resolved.length) {
+      say("");
+      say("    resolved stubs -- paste into ps4_offsets.js under PS4[\"14.04\"]:");
+      say("      k_stubs: {");
+      for (let k = 0; k < resolved.length; k++) {
+        say(
+          "        " + resolved[k][1] + ": 0x" + resolved[k][2].toString(16) +
+            ",  // " + resolved[k][0],
+        );
+      }
+      say("      },");
+    }
+    if (resolved.length < wanted.length) {
+      const missing = [];
+      for (let k = 0; k < wanted.length; k++) {
+        if (stubs.get(S[wanted[k]]) === undefined) missing.push(wanted[k]);
+      }
+      say("    still missing: " + missing.join(", "));
+    }
+  }
+
+  /*
+      ?census=1 sweeps even when seeding already resolved everything, which is
+      only useful when the full syscall list is wanted rather than the five the
+      gate needs.
+  */
+  if (params.get("census") === "1" && !sweptOnce) {
+    const scanLen = (function () {
+      const q = parseInt(params.get("scan") || "", 16);
+      if (q > 0 && q <= 0x100000) return q;
+      return SWEEP_SAFE;
+    })();
+    say("");
+    say("    census requested -- sweeping the full list");
+    runSweep(libkernelBase, scanLen);
   }
 
   /* -- stage 6: prove the gate ----------------------------------------- */

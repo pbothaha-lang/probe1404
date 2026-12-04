@@ -18,7 +18,7 @@ This page answers it. It writes nothing to the kernel.
 | 2 | derive `webkitBase` / `libkernelBase` | the 14.02 offset table still resolves |
 | 3 | verify 15 WebKit gadgets | every ROP gadget is byte-identical, or where it moved to |
 | 4 | build the syscall gate | ring 3 can reach ring 0 syscall stubs |
-| 5 | seed and verify syscall stubs | each RVA from the offset table, confirmed byte-for-byte in live memory |
+| 5 | seed and verify syscall stubs | each RVA from the offset table, confirmed byte-for-byte — with an automatic bounded sweep if the table is stale |
 | 6 | call `getuid` / `getpid` / `thr_self` | the gate actually works |
 | 7 | print the syscall census | the kernel attack surface, as a list |
 | 8 | open `/dev/apm` once per node | does Afterglow's substrate still exist? |
@@ -77,7 +77,7 @@ Or use GitHub Pages — push the folder and open the published URL on the consol
 | Param | Effect |
 |---|---|
 | `?verbose=1` | do not truncate log lines |
-| `?census=1` | sweep libkernel for the full syscall list — reads memory it cannot prove is mapped |
+| `?census=1` | sweep for the full syscall list even when seeding already resolved everything |
 | `?scan=<hex>` | with `?census=1`, override the sweep window (default `0x30000`) |
 
 ---
@@ -181,37 +181,49 @@ yields only *before* `establishPrimitive`. Handing control back to the engine
 mid-primitive gives GC a chance to walk a forged object, and both crashes landed
 immediately after a yield. Every yield inside the scan has been removed.
 
+### Run 4
+
+```
+[2] webkitBase 832128000
+    libkernelBase 839048000
+[3] verifying 15 WebKit gadgets
+    15/15 usable
+[5] 13.52 table, realigned base 839048000 -> 0/5 verified  missing: getuid,getpid,thr_self,open,close
+    13.52 table, raw base 83904bd80 -> 0/5 verified  missing: getuid,getpid,thr_self,open,close
+    using 839048000, 0 stubs verified
+PROBE-SYSCALL-FAIL
+```
+
+**Zero of five, at both bases.** Seeding is working exactly as designed — it
+refused five stale RVAs rather than calling into the middle of a function — but
+that result settles the question it was built to ask.
+
+This is not a wrong base. Run 2 found **298 stubs** in `0x00000..0x2ffff` from
+the realigned base, so libkernel is where the probe thinks it is. The RVAs moved
+*within* the module. libkernel on 14.04 kept its address and rearranged its
+guts — which is precisely why `PS4["14.00"]` blanks `k_stubs` instead of
+inheriting 13.52's.
+
+So seeding is the cheap path, not the only path. When it comes up short, stage 5
+now sweeps automatically — over `0x30000`, a window this console has already
+read end to end, not the inherited `0x40000` that killed two earlier runs.
+
 ### Where stage 5 is now
 
-The sweep is gone from the default path. `off.k_stubs` records exact stub RVAs,
-and seeding from it costs five `read8` calls instead of a 0x30000-byte walk that
-can run off the end of the module and kill the process with no report.
+1. **Seed.** Five `read8` calls against the offset table. If every entry
+   verifies, done — no sweep, no risk.
+2. **Sweep, only if seeding fell short.** `0x30000` from the proven base.
+   Synchronous, no yields, checkpoints as it goes.
+3. **Print the RVAs that resolved**, in paste-ready form, so the next build seeds
+   from a correct table and never sweeps at all.
 
-One wrinkle: `PS4["14.00"]` sets `k_stubs: undefined`, and 14.02 inherits that
-through `Object.assign`. So on this firmware the native table is blank. Stage 5
-falls back to the 13.52 table and verifies every entry against live memory —
-`mov rax, imm32 ; mov r10, rcx ; syscall`, decoded back to the syscall number it
-claims to be. A stale RVA fails its check and is dropped; it never becomes a
-call.
+A wrong base still cannot produce a working stub: every RVA lands on different
+bytes and every match fails.
 
-The five syscalls the gate needs are all in the 13.52 table:
-
-| syscall | # | RVA |
-|---|---|---|
-| `open` | 5 | `0x2b970` |
-| `close` | 6 | `0x2d620` |
-| `getpid` | 20 | `0x2cb70` |
-| `getuid` | 24 | `0x2d5e0` |
-| `thr_self` | 432 | `0x2b510` |
-
-The base is still proven rather than assumed: a wrong base puts every RVA on
-different bytes and every match fails. Both candidate bases are tried, best
-match count wins.
-
-`?census=1` re-enables the sweep for anyone who wants the full list. It is the
-only part of the page that reads memory it cannot prove is mapped, which is why
-it is no longer the default.
+`?census=1` forces the sweep even when seeding resolved everything, for when the
+full syscall list is wanted rather than the five the gate needs.
 
 `test-scan.mjs` runs offline against a synthetic module image: the buffer pool,
 gadget relocation, the sweep, single-read stub verification, the blank-table
-fallback, stale-RVA refusal, and base selection. **32 checks.**
+fallback, stale-RVA refusal, base selection, and the seed-then-sweep merge.
+**36 checks.**
