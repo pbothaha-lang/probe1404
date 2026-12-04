@@ -1,0 +1,124 @@
+# probe1404
+
+A WebKit gate for **PS4 firmware 14.04**, run from the console's own browser.
+
+14.04 shipped 2026-12-03. There is no public userland chain and no public
+kernel chain for it. Before anyone can port one or find a new one, one question
+has to be answered: **does the WebKit primitive still land?**
+
+This page answers it. It writes nothing to the kernel.
+
+---
+
+## What it does
+
+| # | Stage | What it proves |
+|---|---|---|
+| 1 | build the slopkit primitive | the WebKit bug still lands on this firmware |
+| 2 | derive `webkitBase` / `libkernelBase` | the 14.02 offset table still resolves |
+| 3 | verify 15 WebKit gadgets | every ROP gadget is byte-identical, or where it moved to |
+| 4 | build the syscall gate | ring 3 can reach ring 0 syscall stubs |
+| 5 | scan libkernel for stubs | the reachable syscall surface |
+| 6 | call `getuid` / `getpid` / `thr_self` | the gate actually works |
+| 7 | print the syscall census | the kernel attack surface, as a list |
+| 8 | open `/dev/apm` once per node | does Afterglow's substrate still exist? |
+| 9 | restore `m_function` | disarms cleanly |
+
+### What it does NOT do
+
+- does not open `/dev/apm` a second time
+- does not arm a kqueue
+- does not spray sockets
+- does not build a kernel ROP chain
+- does not write a single kernel byte
+
+A failure costs a page reload. Nothing is left armed.
+
+---
+
+## Reading the verdict
+
+| Verdict | Meaning | Next step |
+|---|---|---|
+| `PROBE-PASS` | primitive landed, every gadget verified | 14.04 is a table port, not a rewrite |
+| `PROBE-WEBKIT-MOVED` | primitive landed, gadgets are elsewhere | the page prints the corrected RVAs — paste them into `PS4["14.04"]` |
+| `PROBE-PRIMITIVE-FAIL` | the WebKit bug itself was patched | a new userland bug is needed before any kernel work |
+
+When a gadget has moved, the page searches ±32 KiB for the exact byte pattern
+and reports the new offset:
+
+```
+GADGET-MOVED POP_RDI_RET  table=0x357a0 real=0x357b0 delta=+0x10
+```
+
+A pattern with too few concrete bytes to be unique is reported as a miss rather
+than guessed. Guessing an address is how a console dies.
+
+---
+
+## Running it
+
+Serve this folder over HTTP on the same network as the console, then open it in
+the PS4 browser.
+
+```sh
+python3 -m http.server 8000
+```
+
+```
+http://<your-pc-ip>:8000/
+```
+
+Or use GitHub Pages — push the folder and open the published URL on the console.
+
+### Query parameters
+
+| Param | Effect |
+|---|---|
+| `?verbose=1` | do not truncate log lines |
+| `?scan=<hex>` | override the libkernel scan window (default `0x40000`) |
+
+---
+
+## Firmware support
+
+Written for **14.04**. It aliases the 14.02 offset table at runtime, so it will
+also run on 14.00 and 14.02 — and on those it should pass, which is a useful
+control before trusting a 14.04 result.
+
+It will not run on firmware where the slopkit primitive does not land. That is
+the point.
+
+---
+
+## Why this exists
+
+The port plan for a new firmware is normally: dump the kernel, diff it against
+the previous one, derive four tables. That plan needs a kernel image, and
+getting one needs kernel read, and kernel read needs the exploit. Circular.
+
+The way out is to test the userland stage first, because it is free. If the
+WebKit primitive lands on 14.04, the whole job reduces to three tables. If it
+does not, the job is a new userland bug and every kernel plan is blocked behind
+it.
+
+---
+
+## Licence
+
+AGPL-3.0. See `LICENSE` and `NOTICE.md`.
+
+The primitive (`core.js`, `mem.js`, `int64.js`) and the offset table
+(`ps4_offsets.js`) come from
+[well0nez/afterglow-web](https://github.com/well0nez/afterglow-web), which
+carries the raw13g host substrate (MIT) and jordyidk's slopkit primitive.
+`probe1404.js` and this page are new.
+
+---
+
+## Status
+
+The page has been smoke-tested in Chromium: it parses, the modules resolve, and
+the failure path reports `PROBE-PRIMITIVE-FAIL` with zero console errors — which
+is the correct branch on a desktop browser. It has **not** been run on hardware
+yet.

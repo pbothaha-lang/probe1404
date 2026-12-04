@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>probe1404 -- WebKit gate</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    background: #0b0d10;
+    color: #cfd6dd;
+    font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    flex: 0 0 auto;
+    padding: 10px 14px;
+    border-bottom: 1px solid #1d232b;
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; color: #e6edf3; letter-spacing: .02em; }
+  #state {
+    font-size: 12px;
+    padding: 2px 8px;
+    border-radius: 3px;
+    background: #1d232b;
+    color: #8b98a5;
+  }
+  #state.ok  { background: #0d2f1a; color: #5ee38b; }
+  #state.bad { background: #3a1212; color: #ff7b72; }
+  #out {
+    flex: 1 1 auto;
+    margin: 0;
+    padding: 12px 14px 40px;
+    overflow: auto;
+    white-space: pre;
+    font: inherit;
+    color: #b9c2cc;
+  }
+  footer {
+    flex: 0 0 auto;
+    padding: 8px 14px;
+    border-top: 1px solid #1d232b;
+    color: #55606c;
+    font-size: 11px;
+  }
+  a { color: #58a6ff; text-decoration: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>probe1404</h1>
+  <span id="state">starting</span>
+  <span style="color:#55606c;font-size:11px">writes nothing to the kernel</span>
+</header>
+<pre id="out">loading modules...</pre>
+<footer>
+  <a href="index.html">back to the landing page</a> &nbsp;|&nbsp;
+  <a href="probe1404.html?verbose=1">verbose</a>
+</footer>
+<script type="module" src="probe1404.js"></script>
+</body>
+</html>

@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>probe1404</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; min-height: 100%; }
+  body {
+    background: #0a0b0d;
+    color: #c8d0d8;
+    font: 15px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+  .panel {
+    width: 100%;
+    max-width: 640px;
+    border: 1px solid #23272e;
+    background: #0d0f12;
+    padding: 28px 26px 22px;
+  }
+  .eyebrow {
+    font-size: 11px;
+    letter-spacing: .22em;
+    text-transform: uppercase;
+    color: #5b6572;
+    margin: 0 0 6px;
+  }
+  h1 {
+    margin: 0 0 4px;
+    font-size: 30px;
+    font-weight: 600;
+    letter-spacing: -.01em;
+    color: #eef3f8;
+  }
+  .sub {
+    margin: 0 0 22px;
+    font-size: 13px;
+    color: #7d8794;
+  }
+  .fw {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    background: #0a0c0f;
+    border: 1px solid #1c2027;
+    margin: 0 0 20px;
+    font-size: 13px;
+  }
+  .dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: #3a4048;
+    flex: 0 0 auto;
+  }
+  .dot.ok   { background: #37d67a; box-shadow: 0 0 8px #37d67a66; }
+  .dot.warn { background: #ffb020; box-shadow: 0 0 8px #ffb02066; }
+  .dot.bad  { background: #ff4d4d; box-shadow: 0 0 8px #ff4d4d66; }
+  .fw b { color: #dde5ee; font-weight: 600; }
+  .fw span { color: #6b7480; }
+
+  .start {
+    display: block;
+    width: 100%;
+    padding: 26px 20px;
+    text-align: center;
+    text-decoration: none;
+    background: #14171c;
+    border: 1px solid #2b313a;
+    color: #eef3f8;
+    font: inherit;
+    font-size: 19px;
+    font-weight: 600;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    transition: border-color .12s, background .12s, color .12s;
+  }
+  .start:hover, .start:focus {
+    background: #1a1e24;
+    border-color: #ff2d2d;
+    color: #fff;
+    outline: none;
+  }
+  .start small {
+    display: block;
+    margin-top: 8px;
+    font-size: 11px;
+    font-weight: 400;
+    letter-spacing: .1em;
+    color: #6b7480;
+    text-transform: none;
+  }
+  .start:hover small, .start:focus small { color: #9aa5b1; }
+
+  .note {
+    margin: 20px 0 0;
+    padding: 14px 14px;
+    border-left: 2px solid #2b313a;
+    background: #0a0c0f;
+    font-size: 12.5px;
+    line-height: 1.65;
+    color: #7d8794;
+  }
+  .note b { color: #b9c2cc; font-weight: 600; }
+  .note code {
+    color: #9fd3ff;
+    font-size: 12px;
+    word-break: break-all;
+  }
+  .note .warn { color: #ffb020; }
+
+  footer {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid #1c2027;
+    font-size: 11.5px;
+    color: #4e5763;
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  footer a { color: #6b7480; text-decoration: none; }
+  footer a:hover { color: #9fd3ff; }
+</style>
+</head>
+<body>
+<main class="panel">
+
+  <p class="eyebrow">firmware gate</p>
+  <h1>probe1404</h1>
+  <p class="sub">Does the WebKit primitive still land on 14.04?</p>
+
+  <div class="fw">
+    <i class="dot" id="dot"></i>
+    <span id="fwline">reading firmware&hellip;</span>
+  </div>
+
+  <a class="start" id="start" href="probe1404.html" autofocus>
+    Start
+    <small>runs the probe &mdash; nothing is written to the kernel</small>
+  </a>
+
+  <div class="note">
+    <b>This is not a jailbreak.</b> It builds the slopkit primitive, verifies
+    all 15 WebKit gadgets against the 14.02 table, proves the syscall gate, and
+    reports whether <code>/dev/apm</code> still clones. It opens no
+    <code>/dev/apm</code> unit twice, arms no kqueue, and writes no kernel byte.
+    <br><br>
+    A failure costs a page reload. The report tells us whether 14.04 is a table
+    port or needs a fresh bug.
+  </div>
+
+  <footer>
+    <span id="build">probe1404 &middot; 2026-12-04</span>
+    <span><a href="probe1404.html?verbose=1">verbose run</a></span>
+  </footer>
+
+</main>
+
+<script>
+(function () {
+  var ua = navigator.userAgent || "";
+  var dot = document.getElementById("dot");
+  var line = document.getElementById("fwline");
+
+  var m = ua.match(/PlayStation\s+4[\/ ](\d+)\.(\d+)/);
+  if (!m) {
+    dot.className = "dot warn";
+    line.innerHTML =
+      "not a PlayStation &mdash; <span>this page is meant for the console</span>";
+    return;
+  }
+
+  var major = m[1];
+  var minor = m[2];
+  var key = major + "." + minor;
+
+  if (key === "14.04") {
+    dot.className = "dot ok";
+    line.innerHTML =
+      "PlayStation 4 &mdash; <b>" + key + "</b> <span>target firmware</span>";
+  } else if (key === "14.00" || key === "14.02") {
+    dot.className = "dot warn";
+    line.innerHTML =
+      "PlayStation 4 &mdash; <b>" + key + "</b> <span>known chain exists; the probe still runs</span>";
+  } else {
+    dot.className = "dot warn";
+    line.innerHTML =
+      "PlayStation 4 &mdash; <b>" + key + "</b> <span>not the target; results may not apply</span>";
+  }
+})();
+</script>
+</body>
+</html>
