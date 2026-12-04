@@ -73,6 +73,22 @@ The page itself is now as small as it can be: a `256 KB` preflight that touches
 two bytes, a pooled read buffer, and a sweep that looks in a `0x7000` band before
 it considers the full `0x30000` window. `?preflight=0` skips even the 256 KB.
 
+#### memtest — is it the console or the page?
+
+`memtest.html` answers that in one screen. It loads **no modules, no exploit, no
+imports**: it allocates one buffer at a time from `64 KB` up to `64 MB`, touches a
+byte per `4 KiB` page so the memory is genuinely committed, reports each result,
+and releases the buffer before trying the next size.
+
+* **Renders and reports** → the browser has memory and the probe is what failed.
+* **Renders nothing, console shows its own memory dialog** → the console is out
+  of memory and no change to the probe can fix it.
+
+It reports the largest single allocation it managed. That number is the one to
+quote: `≥ 8 MB` means the browser has room; a small number means something else
+on the console is holding memory. Running it costs one small page load, so run it
+before the probe when a run has just failed.
+
 When a gadget has moved, the page searches ±32 KiB for the exact byte pattern
 and reports the new offset:
 

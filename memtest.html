@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>memtest -- how much can the browser allocate?</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    background: #0b0d10;
+    color: #cfd6dd;
+    font: 13px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    padding: 10px 14px;
+    border-bottom: 1px solid #1d232b;
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; color: #e6edf3; }
+  #state { font-size: 12px; padding: 2px 8px; border-radius: 3px; background: #1d232b; color: #8b98a5; }
+  #state.ok { background: #0d2f1a; color: #5ee38b; }
+  #state.bad { background: #3a1212; color: #ff7b72; }
+  #out { flex: 1 1 auto; margin: 0; padding: 12px 14px 40px; overflow: auto; white-space: pre; color: #b9c2cc; }
+  footer { padding: 8px 14px; border-top: 1px solid #1d232b; color: #55606c; font-size: 11px; }
+  a { color: #58a6ff; text-decoration: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>memtest</h1>
+  <span id="state">running</span>
+  <span style="color:#55606c;font-size:11px">no modules, no exploit, no imports</span>
+</header>
+<pre id="out"></pre>
+<footer>
+  <a href="index.html">back to the landing page</a>
+</footer>
+<script>
+/*
+    This page exists to answer one question that cannot be answered from the
+    probe: does the browser have memory at all right now?
+
+    It loads no modules and runs no exploit. It allocates one buffer at a time,
+    touches a byte per page so the memory is actually committed, reports the
+    result, and releases it before trying the next size. The largest size that
+    succeeds is the working headroom.
+
+    If this page renders and reports, the browser is fine and the probe is the
+    problem. If it renders nothing and the console shows its own memory dialog,
+    the console is the problem and no change to the probe can fix it.
+*/
+(function () {
+  var out = document.getElementById("out");
+  var stateEl = document.getElementById("state");
+  var lines = [];
+
+  function say(s) {
+    lines.push(s);
+    out.textContent = lines.join("\n");
+  }
+
+  say("memtest -- allocation headroom");
+  say("ua       " + navigator.userAgent);
+  say("cores    " + (navigator.hardwareConcurrency || "?"));
+  if (navigator.deviceMemory) say("deviceMem " + navigator.deviceMemory + " GB");
+  say("");
+
+  var sizes = [
+    64 * 1024,
+    256 * 1024,
+    1024 * 1024,
+    2 * 1024 * 1024,
+    4 * 1024 * 1024,
+    8 * 1024 * 1024,
+    16 * 1024 * 1024,
+    32 * 1024 * 1024,
+    64 * 1024 * 1024
+  ];
+
+  function label(n) {
+    if (n >= 1024 * 1024) return (n / (1024 * 1024)) + " MB";
+    return (n / 1024) + " KB";
+  }
+
+  var best = 0;
+  var failedAt = null;
+
+  for (var i = 0; i < sizes.length; i++) {
+    var size = sizes[i];
+    var buf = null;
+    var ok = false;
+    try {
+      buf = new ArrayBuffer(size);
+      var view = new Uint8Array(buf);
+      /* one byte per 4 KiB page: forces the allocation to be real */
+      for (var p = 0; p < view.length; p += 0x1000) view[p] = 1;
+      ok = true;
+      best = size;
+    } catch (e) {
+      ok = false;
+    }
+    say("  " + (ok ? "OK  " : "FAIL") + "  " + label(size));
+    buf = null;
+    if (!ok) {
+      failedAt = size;
+      break;
+    }
+  }
+
+  say("");
+  say("largest single allocation: " + (best ? label(best) : "none"));
+  if (failedAt !== null) say("first failure at:         " + label(failedAt));
+  else say("no failure up to 64 MB");
+
+  say("");
+  if (best >= 8 * 1024 * 1024) {
+    say("VERDICT: the browser has room. Run the probe.");
+    say("         If the probe still dies, the problem is in the probe.");
+    stateEl.textContent = "room available";
+    stateEl.className = "ok";
+  } else if (best > 0) {
+    say("VERDICT: the browser has very little room (" + label(best) + ").");
+    say("         The primitive needs far more than this. Close any suspended");
+    say("         game or application, close the browser, reopen it, and load");
+    say("         this page again to see whether the number moved.");
+    stateEl.textContent = "tight";
+    stateEl.className = "bad";
+  } else {
+    say("VERDICT: nothing could be allocated at all.");
+    stateEl.textContent = "no memory";
+    stateEl.className = "bad";
+  }
+})();
+</script>
+</body>
+</html>
