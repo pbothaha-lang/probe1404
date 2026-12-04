@@ -44,12 +44,12 @@
     Bump BUILD here and the script src in probe1404.html together. If the two
     ever disagree, the header shows it.
 */
-import { establishPrimitive } from "./core.js?v=r10";
-import { installWindowP, pairStatus } from "./mem.js?v=r10";
-import { int64 } from "./int64.js?v=r10";
-import { PS4 } from "./ps4_offsets.js?v=r10";
+import { establishPrimitive } from "./core.js?v=r11";
+import { installWindowP, pairStatus } from "./mem.js?v=r11";
+import { int64 } from "./int64.js?v=r11";
+import { PS4 } from "./ps4_offsets.js?v=r11";
 
-const BUILD = "r10";
+const BUILD = "r11";
 
 /* ------------------------------------------------------------------ report */
 
@@ -399,7 +399,7 @@ async function main() {
     return;
   }
 
-  /* -- stage 0: memory preflight --------------------------------------- */
+  /* -- stage 0: memory measurement -------------------------------------- */
 
   /*
       The PS4 browser runs one web process for every page it has shown, and
@@ -411,29 +411,27 @@ async function main() {
       attempt throwing.
 
       Retrying in that state is worse than useless: each attempt allocates more
-      than the last. So check for headroom first.
+      than the last. So measure before allocating anything large.
 
-      The probe is deliberately tiny. An earlier version asked for 8 MB and
-      that request was itself enough to bring up the system dialog on a process
-      with nothing left -- a diagnostic that causes the fault it is looking for
-      is worse than no diagnostic. 256 KB is small enough to be harmless and
-      still enough to prove the process can allocate at all.
+      The old check asked for 256 KB and printed "OK", which is a check that
+      cannot fail in any state worth diagnosing -- a process with 300 KB left
+      is starved and the check says fine. What follows measures the real
+      ceiling and compares it against what the groom actually asks for, so a
+      miss is reported as a number instead of a mystery.
 
-      ?preflight=0 skips the check entirely, for a console that is already
-      known to be tight.
+      ?preflight=0 skips both checks. ?force=1 runs the primitive even when the
+      measurement says there is not enough room.
   */
   const PREFLIGHT_KB = 256;
-  const PREFLIGHT_BYTES = PREFLIGHT_KB << 10;
-  let headroom = true;
   if (params.get("preflight") !== "0") {
     say("[0] memory preflight");
+    let headroom = true;
     let preflightBuf = null;
     try {
-      preflightBuf = new ArrayBuffer(PREFLIGHT_BYTES);
+      preflightBuf = new ArrayBuffer(PREFLIGHT_KB << 10);
       const touch = new Uint8Array(preflightBuf);
       touch[0] = 1;
       touch[touch.length - 1] = 1;
-      headroom = true;
     } catch (e) {
       headroom = false;
     }
@@ -442,19 +440,127 @@ async function main() {
     if (!headroom) {
       say("    REFUSED -- " + PREFLIGHT_KB + " KB could not be allocated");
       say("");
-      say("    The web process is out of room. The primitive needs tens of");
-      say("    megabytes to place its objects, and each failed attempt allocates");
-      say("    more than the last, so retrying here makes it worse.");
-      say("");
-      say("    Closing the browser is not always enough. Reboot the console:");
-      say("    the web process outlives the application on some firmware, and");
-      say("    the browser is not the only thing holding memory.");
-      verdict("PROBE-NO-MEMORY", "web process starved -- reboot the console");
+      say("    The web process has nothing left. Closing the browser is what");
+      say("    frees the process -- hold PS, Close Application, reopen.");
+      verdict("PROBE-NO-MEMORY", "web process starved -- close the application");
       return;
     }
     say("    OK -- " + PREFLIGHT_KB + " KB allocatable");
   } else {
     say("[0] memory preflight skipped (?preflight=0)");
+  }
+
+  /* -- stage 0b: what the groom costs, and what is left ------------------ */
+
+  /*
+      These defaults are core.js's own, repeated here rather than imported:
+      core.js exports the primitive, not its geometry, and the numbers are part
+      of the bug, not of the interface. The ?g=key:value overrides are read the
+      same way core.js reads them, so the figure printed here is the figure the
+      groom will actually use.
+
+      The two graph arrays are included because they are allocated before the
+      groom and stay live through it: a 0x50001-slot array, a 0xfffd-slot
+      filler array, and 65534 empty objects. The object figure is an estimate
+      -- a JSCell plus properties is around forty bytes on this build -- and it
+      is labelled as one.
+  */
+  const GEO = (function () {
+    const out = {};
+    try {
+      const q = new URLSearchParams(location.search).getAll("g");
+      for (const item of q) {
+        const kv = item.split(":");
+        const n =
+          kv[1] && kv[1].indexOf("0x") === 0
+            ? parseInt(kv[1], 16)
+            : parseInt(kv[1], 10);
+        if (kv[0] && n > 0) out[kv[0]] = n;
+      }
+    } catch (e) {}
+    return out;
+  })();
+  const geo = (k, d) => (typeof GEO[k] === "number" ? GEO[k] : d);
+
+  const GROOM_BYTES =
+    geo("drain", 512) * geo("drainsz", 0x10000) +
+    geo("slab", 0x400000) +
+    geo("bfly", 0x81000) * 2 +
+    geo("sep", 0x10000) +
+    geo("early", 0x70000) +
+    geo("guard", 0x90000) +
+    geo("pred", 0x80000) +
+    geo("final", 0x80000);
+
+  /* 0x50001 slots + 0xfffd slots at eight bytes, plus ~40 bytes per filler */
+  const GRAPH_BYTES = 0x50001 * 8 + 0xfffd * 8 + 65534 * 40;
+  const NEED_BYTES = GROOM_BYTES + GRAPH_BYTES;
+
+  const mb = (n) => (n / 1048576).toFixed(1) + " MB";
+
+  let available = 0;
+  let measured = false;
+  if (params.get("preflight") !== "0") {
+    /*
+        The ladder stops one chunk past what the groom needs, not at some
+        round number. A measurement that keeps allocating after the answer is
+        known is a measurement that can itself provoke the out-of-memory
+        dialog, and a diagnostic that causes the fault is worse than none.
+    */
+    const CHUNK = 2 << 20;
+    const CAP = NEED_BYTES + (16 << 20);
+    const held = [];
+    try {
+      while (available < CAP) {
+        const b = new ArrayBuffer(CHUNK);
+        const t = new Uint8Array(b);
+        t[0] = 1;
+        t[t.length - 1] = 1;
+        held.push(b);
+        available += CHUNK;
+      }
+      measured = true; /* reached the cap without failing -- more than enough */
+    } catch (e) {
+      measured = true; /* failed here, so `available` is the real ceiling */
+    }
+    held.length = 0;
+
+    say(
+      "    groom needs " +
+        mb(NEED_BYTES) +
+        " (drain " +
+        geo("drain", 512) +
+        " x " +
+        mb(geo("drainsz", 0x10000)) +
+        ", slab " +
+        mb(geo("slab", 0x400000)) +
+        ", holes " +
+        mb(GROOM_BYTES - geo("drain", 512) * geo("drainsz", 0x10000) - geo("slab", 0x400000)) +
+        ", graphs ~" +
+        mb(GRAPH_BYTES) +
+        ")",
+    );
+    say(
+      "    available  " +
+        mb(available) +
+        (measured && available >= CAP ? "+" : "") +
+        (available >= NEED_BYTES ? "  -- room for one attempt" : "  -- NOT enough"),
+    );
+
+    if (available < NEED_BYTES && params.get("force") !== "1") {
+      say("");
+      say("    REFUSED before allocating. The groom would run out partway,");
+      say("    which leaves the half-built heap in place and poisons the next");
+      say("    load as well as this one.");
+      say("");
+      say("    Hold PS, Close Application, reopen the browser, load this page");
+      say("    once. That frees the web process. It is not a console reboot.");
+      say("    ?force=1 runs it anyway; ?g=drain:256 halves the drain.");
+      verdict("PROBE-NO-ROOM", "need " + mb(NEED_BYTES) + ", have " + mb(available));
+      return;
+    }
+  } else {
+    say("[0b] measurement skipped (?preflight=0)");
   }
 
   /* -- stage 1: the primitive ------------------------------------------ */
@@ -504,16 +610,19 @@ async function main() {
   } catch (e) {
     say("    establishPrimitive threw: " + (e && e.message ? e.message : e));
     say("");
-    say("    Every attempt failed. A placement failure is a heap-layout miss,");
-    say("    not an allocation failure -- the preflight above already proved the");
-    say("    process can allocate. The usual cause is a web process that has");
-    say("    carried several earlier runs of this page: each one leaves a");
-    say("    0x50001-slot array and 65534 filler objects behind, and nothing a");
-    say("    page can do reclaims them.");
+    say("    A placement failure is a heap-layout miss, not a refusal to");
+    say("    allocate. Stage 0b measured " + mb(available) + " free and the");
+    say("    groom needs " + mb(NEED_BYTES) + ", so there was room for the");
+    say("    allocations themselves. What missed is where they landed.");
     say("");
-    say("    Close the browser application completely (hold PS, Close");
-    say("    Application), reopen it, and load this page once. Not a reboot --");
-    say("    the application going away is what frees the process.");
+    say("    The usual cause is a web process carrying earlier runs: each one");
+    say("    leaves a 0x50001-slot array and 65534 filler objects behind, and");
+    say("    nothing a page can do reclaims them. The garbage survives a");
+    say("    reload because the process does.");
+    say("");
+    say("    Hold PS, Close Application, reopen the browser, load this page");
+    say("    once. Not a reboot -- the application going away is what frees");
+    say("    the process.");
     verdict("PROBE-PRIMITIVE-FAIL", "the primitive did not land in " + ATTEMPTS + " attempts");
     return;
   }
