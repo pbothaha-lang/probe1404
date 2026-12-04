@@ -80,6 +80,23 @@ Or use GitHub Pages — push the folder and open the published URL on the consol
 | `?census=1` | sweep for the full syscall list even when seeding already resolved everything |
 | `?scan=<hex>` | with `?census=1`, override the sweep window (default `0x30000`) |
 
+### Build ids and the cache
+
+GitHub Pages sends `Cache-Control: max-age=600`. A console that loaded this page
+in the last ten minutes gets the **previous** build out of cache, with nothing
+on screen to say so — which cost one hardware run before it was noticed.
+
+Every module is therefore imported with the build id in the query string, and
+the id is printed twice: on the `build` line at the top of the report, and in
+the footer. If either says something older than the commit you deployed, the
+page is stale — reload, or append the current id to the URL yourself:
+
+```
+https://pbothaha-lang.github.io/probe1404/probe1404.html?v=r5
+```
+
+A new query string is a new URL, so it bypasses the cache entirely.
+
 ---
 
 ## Firmware support
@@ -203,6 +220,10 @@ the realigned base, so libkernel is where the probe thinks it is. The RVAs moved
 *within* the module. libkernel on 14.04 kept its address and rearranged its
 guts — which is precisely why `PS4["14.00"]` blanks `k_stubs` instead of
 inheriting 13.52's.
+
+(That run was actually served the previous build from cache — the report had no
+`sweep` line because that build had none. See *Build ids and the cache*. The
+0/5 result is still valid; it came from the build that could only seed.)
 
 So seeding is the cheap path, not the only path. When it comes up short, stage 5
 now sweeps automatically — over `0x30000`, a window this console has already

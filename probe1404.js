@@ -30,10 +30,22 @@
     14.04 kernel bug.
 */
 
-import { establishPrimitive } from "./core.js";
-import { installWindowP, pairStatus } from "./mem.js";
-import { int64 } from "./int64.js";
-import { PS4 } from "./ps4_offsets.js";
+/*
+    GitHub Pages serves Cache-Control: max-age=600. A console that loaded this
+    page recently will run the previous build for ten minutes after a deploy,
+    with no indication that it is doing so -- which cost a hardware run once
+    already. Every module is therefore imported with the build id in the query
+    string, and the id is printed in the header.
+
+    Bump BUILD here and the script src in probe1404.html together. If the two
+    ever disagree, the header shows it.
+*/
+import { establishPrimitive } from "./core.js?v=r5";
+import { installWindowP, pairStatus } from "./mem.js?v=r5";
+import { int64 } from "./int64.js?v=r5";
+import { PS4 } from "./ps4_offsets.js?v=r5";
+
+const BUILD = "r5";
 
 /* ------------------------------------------------------------------ report */
 
@@ -41,6 +53,19 @@ const params = new URLSearchParams(location.search);
 const outEl = document.getElementById("out");
 const stateEl = document.getElementById("state");
 const lines = [];
+
+/*
+    The footer shows the build the page actually loaded, not the one the server
+    has. A console that ran this page in the last ten minutes gets the previous
+    build out of cache and has no way to tell -- so the build id goes somewhere
+    visible rather than only into the scrollback.
+*/
+try {
+  const buildEl = document.getElementById("build");
+  if (buildEl) buildEl.textContent = "build " + BUILD;
+} catch (e) {
+  /* no footer -- not worth failing a run over */
+}
 
 /*
     A scan that walks past a module's last mapping does not throw -- it takes
@@ -106,6 +131,7 @@ if (!off) {
 }
 
 say("probe1404 -- WebKit gate for firmware " + FW_KEY);
+say("build    " + BUILD);
 say("table    " + (off.alias_of || "native"));
 say("ua       " + navigator.userAgent);
 say("");
