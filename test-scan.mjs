@@ -187,11 +187,12 @@ function relocate(p, base, centerRva, pattern, span) {
     plain array of [num, rva] pairs rather than a Map. The array matters --
     the census merges it into the seeded Map without allocating a second one.
 */
-function sweepStubs(p, base, len) {
+function sweepStubs(p, base, start, len) {
   const found = [];
   const CHUNK = 0x1000;
-  for (let o = 0; o < len; o += CHUNK) {
-    const n = Math.min(CHUNK, len - o);
+  const end = start + len;
+  for (let o = start; o < end; o += CHUNK) {
+    const n = Math.min(CHUNK, end - o);
     let buf;
     try {
       buf = readBlock(p, base.add32(o), n);
@@ -328,7 +329,7 @@ console.log("relocate");
 console.log("sweepStubs");
 {
   aims = 0;
-  const r = sweepStubs(p, base, MODULE_LEN);
+  const r = sweepStubs(p, base, 0, MODULE_LEN);
   check("stoppedAt is null", r.stoppedAt === null, String(r.why));
   check(
     "found exactly the planted syscalls",
@@ -447,7 +448,7 @@ console.log("seed then sweep");
     "got " + seeded.stubs.size);
 
   /* the merge stage 5 performs when seeding comes up short */
-  const swept = sweepStubs(p, base, MODULE_LEN);
+  const swept = sweepStubs(p, base, 0, MODULE_LEN);
   const merged = new Map(seeded.stubs);
   for (const [num, rva] of swept.found) if (!merged.has(num)) merged.set(num, rva);
 
@@ -470,8 +471,8 @@ console.log("base selection");
 {
   /* the raw base is 0x3d80 too low -- exactly the realignment seen on 14.04 */
   const rawBase = base.sub32(0x3d80);
-  const rawScan = sweepStubs(p, rawBase, MODULE_LEN);
-  const realigned = sweepStubs(p, base, MODULE_LEN);
+  const rawScan = sweepStubs(p, rawBase, 0, MODULE_LEN);
+  const realigned = sweepStubs(p, base, 0, MODULE_LEN);
 
   check("wrong base finds nothing or less", rawScan.found.length < realigned.found.length,
     "raw=" + rawScan.found.length + " realigned=" + realigned.found.length);
@@ -500,6 +501,64 @@ console.log("base selection");
   );
   check("picks the realigned base", picked.usedBase === "realigned",
     "picked " + picked.usedBase);
+}
+
+console.log("stub band");
+{
+  /*
+     stage 5 sweeps 0x28000..0x2f000 first, because every 13.52 stub lives in
+     0x2b430..0x2d840 and the band travels with the firmware. The band sweep
+     has to find a stub that sits inside it and miss one that does not, and the
+     full window has to recover the rest.
+
+     The shared image is edited in place and restored, so the later bounds check
+     still sees the original module.
+  */
+  const bandStart = 0x28000;
+  const bandLen = 0x7000;
+  const inBand = [
+    [0x2b970, 5],   /* open */
+    [0x2cb70, 20],  /* getpid */
+    [0x2d5e0, 24],  /* getuid */
+  ];
+
+  const saved = inBand.map(([off]) => image.slice(off, off + 12));
+  for (const [off, num] of inBand) {
+    image[off + 0] = 0x48;
+    image[off + 1] = 0xc7;
+    image[off + 2] = 0xc0;
+    image[off + 3] = num & 0xff;
+    image[off + 4] = (num >>> 8) & 0xff;
+    image[off + 5] = (num >>> 16) & 0xff;
+    image[off + 6] = (num >>> 24) & 0xff;
+    image[off + 7] = 0x49;
+    image[off + 8] = 0x89;
+    image[off + 9] = 0xca;
+    image[off + 10] = 0x0f;
+    image[off + 11] = 0x05;
+  }
+
+  aims = 0;
+  const band = sweepStubs(p, base, bandStart, bandLen);
+  check("band finds the three inside it", band.found.length === 3,
+    "got " + band.found.length);
+  check("band reports their true offsets",
+    band.found.every(([num, rva]) => inBand.some(([o, n]) => n === num && o === rva)),
+    JSON.stringify(band.found));
+  check("band reads only the band",
+    aims <= bandLen / WINDOW + bandLen / 0x1000 + 4, "aims=" + aims);
+
+  /* put the module back the way it was */
+  for (let i = 0; i < inBand.length; i++) image.set(saved[i], inBand[i][0]);
+
+  const empty = sweepStubs(p, base, bandStart, bandLen);
+  check("band misses stubs outside it", empty.found.length === 0,
+    "got " + empty.found.length);
+
+  /* and the full window recovers them, which is the widening step */
+  const full = sweepStubs(p, base, 0, MODULE_LEN);
+  check("full window still recovers everything", full.found.length === planted.size,
+    "got " + full.found.length);
 }
 
 console.log("bounds");

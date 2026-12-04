@@ -46,30 +46,32 @@ A failure costs a page reload. Nothing is left armed.
 | `PROBE-NO-MEMORY` | the web process could not spare 8 MB, so nothing was attempted | close the browser application, reopen it, run once |
 | `PROBE-PRIMITIVE-FAIL` | the primitive did not land | restart the browser once first — a full web process looks identical to a patched bug |
 
-### If it says `PROBE-NO-MEMORY`, or the console shows the memory dialog
+### If the console shows *"There is not enough free system memory"*
 
-*"There is not enough free system memory"* on a blank page is the console
-refusing to give the browser memory — it is not this page failing, because the
-page has not run yet.
+That dialog is the console refusing to give the browser memory. On a blank page
+it means the web process died before this page could run, so it is not a probe
+result.
 
 The PS4 browser runs **one web process** for every page it has shown, and it is
 not recycled on navigation. Each run of this page builds a primitive — socket
 spray, a 0x50001-slot groom, a forged cell — and never tears it down, because a
 read primitive cannot safely tear itself down. After a few runs the process is
-full.
+full, and every placement attempt throws because each one allocates more than
+the last.
 
-Retrying in that state makes it worse: every attempt allocates more than the
-last.
+There is no in-page trick that empties it: the browser owns that memory, and a
+page cannot ask for it back. What does work, cheapest first:
 
-**Reboot the console.** Closing the browser application is not always enough —
-the web process outlives the application on some firmware, and the browser is
-not the only thing holding memory. Then load this page **once**.
+1. **Close every other tab**, then close the browser application and reopen it.
+   Navigate straight to the probe URL — do not pass through the landing page.
+2. **Run it once per browser launch.** A second run on the same process starts
+   from whatever the first one left behind.
+3. If it still refuses, the web process outlives the application on this
+   firmware and a reboot is the only thing that clears it.
 
-The page checks for headroom before starting (`1 MB`), so it reports
-`PROBE-NO-MEMORY` rather than spending eight attempts to discover the same thing.
-The probe is deliberately small: an earlier version asked for 8 MB, and that
-request was itself enough to bring up the dialog on a process with nothing left.
-`?preflight=0` skips the check entirely.
+The page itself is now as small as it can be: a `256 KB` preflight that touches
+two bytes, a pooled read buffer, and a sweep that looks in a `0x7000` band before
+it considers the full `0x30000` window. `?preflight=0` skips even the 256 KB.
 
 When a gadget has moved, the page searches ±32 KiB for the exact byte pattern
 and reports the new offset:

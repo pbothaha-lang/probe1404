@@ -44,12 +44,12 @@
     Bump BUILD here and the script src in probe1404.html together. If the two
     ever disagree, the header shows it.
 */
-import { establishPrimitive } from "./core.js?v=r7";
-import { installWindowP, pairStatus } from "./mem.js?v=r7";
-import { int64 } from "./int64.js?v=r7";
-import { PS4 } from "./ps4_offsets.js?v=r7";
+import { establishPrimitive } from "./core.js?v=r8";
+import { installWindowP, pairStatus } from "./mem.js?v=r8";
+import { int64 } from "./int64.js?v=r8";
+import { PS4 } from "./ps4_offsets.js?v=r8";
 
-const BUILD = "r7";
+const BUILD = "r8";
 
 /* ------------------------------------------------------------------ report */
 
@@ -267,17 +267,17 @@ async function main() {
       Retrying in that state is worse than useless: each attempt allocates more
       than the last. So check for headroom first.
 
-      The probe is deliberately small. An earlier version asked for 8 MB and
+      The probe is deliberately tiny. An earlier version asked for 8 MB and
       that request was itself enough to bring up the system dialog on a process
       with nothing left -- a diagnostic that causes the fault it is looking for
-      is worse than no diagnostic. 1 MB is under anything the primitive needs
-      and well under the threshold that trips the dialog.
+      is worse than no diagnostic. 256 KB is small enough to be harmless and
+      still enough to prove the process can allocate at all.
 
       ?preflight=0 skips the check entirely, for a console that is already
       known to be tight.
   */
-  const PREFLIGHT_MB = 1;
-  const PREFLIGHT_BYTES = PREFLIGHT_MB << 20;
+  const PREFLIGHT_KB = 256;
+  const PREFLIGHT_BYTES = PREFLIGHT_KB << 10;
   let headroom = true;
   if (params.get("preflight") !== "0") {
     say("[0] memory preflight");
@@ -294,7 +294,7 @@ async function main() {
     preflightBuf = null;
 
     if (!headroom) {
-      say("    REFUSED -- " + PREFLIGHT_MB + " MB could not be allocated");
+      say("    REFUSED -- " + PREFLIGHT_KB + " KB could not be allocated");
       say("");
       say("    The web process is out of room. The primitive needs tens of");
       say("    megabytes to place its objects, and each failed attempt allocates");
@@ -306,7 +306,7 @@ async function main() {
       verdict("PROBE-NO-MEMORY", "web process starved -- reboot the console");
       return;
     }
-    say("    OK -- " + PREFLIGHT_MB + " MB allocatable");
+    say("    OK -- " + PREFLIGHT_KB + " KB allocatable");
   } else {
     say("[0] memory preflight skipped (?preflight=0)");
   }
@@ -624,13 +624,14 @@ async function main() {
       engine's GC with a forged object in play, and the two crashes both
       landed immediately after a yield.
   */
-  function sweepStubs(base, len) {
+  function sweepStubs(base, start, len) {
     const found = [];
     const CHUNK = 0x1000;
     const CHECKPOINT_EVERY = 4; /* 0x4000 bytes -- fine enough to pin the edge */
-    for (let o = 0; o < len; o += CHUNK) {
-      const n = Math.min(CHUNK, len - o);
-      if (o !== 0 && o % (CHUNK * CHECKPOINT_EVERY) === 0) {
+    const end = start + len;
+    for (let o = start; o < end; o += CHUNK) {
+      const n = Math.min(CHUNK, end - o);
+      if (o !== start && (o - start) % (CHUNK * CHECKPOINT_EVERY) === 0) {
         try {
           localStorage.setItem(
             CHECKPOINT_KEY,
@@ -752,16 +753,21 @@ async function main() {
       k_stubs instead of inheriting 13.52's.
 
       So seeding is the cheap path, not the only path. When it comes up short,
-      the sweep runs automatically -- over a window that is already known to be
-      readable on this firmware, not the inherited 0x40000 that killed two
-      earlier runs.
+      the sweep runs -- narrowest window first.
 
-      Run 2 read 0x00000..0x2ffff cleanly and found 298 stubs in it; the chunk
-      at 0x30000 is what took the process down. So 0x30000 is a measured
-      boundary, not a guess: the last byte of the window has been read on this
-      console without incident.
+      The 13.52 stubs all live in 0x2b430..0x2d840. Every firmware in the
+      lineage kept that band roughly in place even while moving the individual
+      RVAs, so 0x28000..0x2f000 is the first place to look: 0x7000 bytes, 28
+      chunks, and it covers the whole neighbourhood of every known stub.
+
+      Only if that band comes up empty does the full 0x30000 window run. Run 2
+      read 0x00000..0x2ffff cleanly and found 298 stubs in it; the chunk at
+      0x30000 is what took the process down, so 0x30000 is a measured boundary
+      rather than a guess.
   */
   const SWEEP_SAFE = 0x30000;
+  const BAND_START = 0x28000;
+  const BAND_LEN = 0x7000;
   let sweptOnce = false;
 
   /* what the last run managed before it died, if it died in the sweep */
@@ -783,10 +789,13 @@ async function main() {
     /* no storage, or a corrupt entry -- not worth failing a run over */
   }
 
-  function runSweep(base, len) {
+  function runSweep(base, start, len, label) {
     say("");
-    say("    sweep: " + hex(len) + " bytes from " + base.toString());
-    const r = sweepStubs(base, len);
+    say(
+      "    sweep (" + label + "): " + hex(len) + " bytes from " +
+        base.add32(start).toString(),
+    );
+    const r = sweepStubs(base, start, len);
     for (let k = 0; k < r.found.length; k++) {
       if (!stubs.has(r.found[k][0])) stubs.set(r.found[k][0], r.found[k][1]);
     }
@@ -807,7 +816,11 @@ async function main() {
   }
 
   if (stubs.size < wanted.length) {
-    runSweep(libkernelBase, SWEEP_SAFE);
+    runSweep(libkernelBase, BAND_START, BAND_LEN, "stub band");
+    /* the band missed -- widen to everything this console has read cleanly */
+    if (stubs.size < wanted.length) {
+      runSweep(libkernelBase, 0, SWEEP_SAFE, "full window");
+    }
   }
 
   if (!stubs.size) {
@@ -863,7 +876,7 @@ async function main() {
     })();
     say("");
     say("    census requested -- sweeping the full list");
-    runSweep(libkernelBase, scanLen);
+    runSweep(libkernelBase, 0, scanLen, "census");
   }
 
   /* -- stage 6: prove the gate ----------------------------------------- */
