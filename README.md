@@ -18,7 +18,7 @@ This page answers it. It writes nothing to the kernel.
 | 2 | derive `webkitBase` / `libkernelBase` | the 14.02 offset table still resolves |
 | 3 | verify 15 WebKit gadgets | every ROP gadget is byte-identical, or where it moved to |
 | 4 | build the syscall gate | ring 3 can reach ring 0 syscall stubs |
-| 5 | scan libkernel for stubs | the reachable syscall surface, under both candidate bases |
+| 5 | seed and verify syscall stubs | each RVA from the offset table, confirmed byte-for-byte in live memory |
 | 6 | call `getuid` / `getpid` / `thr_self` | the gate actually works |
 | 7 | print the syscall census | the kernel attack surface, as a list |
 | 8 | open `/dev/apm` once per node | does Afterglow's substrate still exist? |
@@ -42,7 +42,7 @@ A failure costs a page reload. Nothing is left armed.
 |---|---|---|
 | `PROBE-PASS` | primitive landed, gadgets verified, syscalls return | 14.04 is a table port, not a rewrite |
 | `PROBE-WEBKIT-MOVED` | primitive landed, gadgets are elsewhere or one is unaccounted for | the page prints the corrected RVAs — paste them into `PS4["14.04"]` |
-| `PROBE-SYSCALL-FAIL` | gadgets verified, but no syscall returned | libkernel's base moved; the page prints both candidate bases and their stub counts |
+| `PROBE-SYSCALL-FAIL` | gadgets verified, but no syscall returned | libkernel's base moved; the page prints each table/base pair with its verified count |
 | `PROBE-PRIMITIVE-FAIL` | the WebKit bug itself was patched | a new userland bug is needed before any kernel work |
 
 When a gadget has moved, the page searches ±32 KiB for the exact byte pattern
@@ -77,7 +77,8 @@ Or use GitHub Pages — push the folder and open the published URL on the consol
 | Param | Effect |
 |---|---|
 | `?verbose=1` | do not truncate log lines |
-| `?scan=<hex>` | override the libkernel scan window (default `0x40000`) |
+| `?census=1` | sweep libkernel for the full syscall list — reads memory it cannot prove is mapped |
+| `?scan=<hex>` | with `?census=1`, override the sweep window (default `0x30000`) |
 
 ---
 
@@ -163,12 +164,54 @@ The default window is now `0x30000`, which is proven readable on this firmware
 and already contains the whole syscall table. `?scan=<hex>` still widens it, at
 the risk of another crash.
 
-### Guarding against the next one
+### Run 3
 
-The scan writes its position to `localStorage` every `0x4000` bytes and marks
-itself `done` when it finishes. If the process dies mid-scan, the next load
-reports exactly which offset killed it — and whether the crash was the scan
-window at all.
+```
+[5] scanning 0x30000 of libkernel for syscall stubs
+    ... 0x10000 / 0x30000, 0 stubs
+    ... 0x20000 / 0x30000, 0 stubs
+```
 
-`test-scan.mjs` covers the scan, the relocation search, the buffer pool and the
-base-selection loop offline against a synthetic module image: 20 checks.
+Same death, earlier, with a *smaller* window. That ruled out the window as the
+cause: the run-to-run variation points at the `await yieldToBrowser()` calls
+added in run 2's fix.
+
+Upstream never yields to the event loop while the primitive is live — `jb.js`
+yields only *before* `establishPrimitive`. Handing control back to the engine
+mid-primitive gives GC a chance to walk a forged object, and both crashes landed
+immediately after a yield. Every yield inside the scan has been removed.
+
+### Where stage 5 is now
+
+The sweep is gone from the default path. `off.k_stubs` records exact stub RVAs,
+and seeding from it costs five `read8` calls instead of a 0x30000-byte walk that
+can run off the end of the module and kill the process with no report.
+
+One wrinkle: `PS4["14.00"]` sets `k_stubs: undefined`, and 14.02 inherits that
+through `Object.assign`. So on this firmware the native table is blank. Stage 5
+falls back to the 13.52 table and verifies every entry against live memory —
+`mov rax, imm32 ; mov r10, rcx ; syscall`, decoded back to the syscall number it
+claims to be. A stale RVA fails its check and is dropped; it never becomes a
+call.
+
+The five syscalls the gate needs are all in the 13.52 table:
+
+| syscall | # | RVA |
+|---|---|---|
+| `open` | 5 | `0x2b970` |
+| `close` | 6 | `0x2d620` |
+| `getpid` | 20 | `0x2cb70` |
+| `getuid` | 24 | `0x2d5e0` |
+| `thr_self` | 432 | `0x2b510` |
+
+The base is still proven rather than assumed: a wrong base puts every RVA on
+different bytes and every match fails. Both candidate bases are tried, best
+match count wins.
+
+`?census=1` re-enables the sweep for anyone who wants the full list. It is the
+only part of the page that reads memory it cannot prove is mapped, which is why
+it is no longer the default.
+
+`test-scan.mjs` runs offline against a synthetic module image: the buffer pool,
+gadget relocation, the sweep, single-read stub verification, the blank-table
+fallback, stale-RVA refusal, and base selection. **32 checks.**

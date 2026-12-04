@@ -5,8 +5,17 @@
     What is tested:
       1. readBlock      -- bulk read assembled from a mock window primitive
       2. relocate       -- gadget search within +-span, uniqueness rule
-      3. scanStubs      -- syscall-stub discovery across chunk boundaries
-      4. base selection -- the realigned-vs-raw candidate loop
+      3. sweepStubs     -- opt-in syscall census across chunk boundaries
+      4. stubMatches    -- single-read stub verification
+      5. seedStubs      -- table/ base candidate loop, blank-table fallback
+      6. bounds         -- a read past the mapping throws
+
+    Stage 5 no longer sweeps by default. It seeds stub RVAs from the offset
+    table and verifies each with one read8, because the primitive cannot tell
+    mapped memory from unmapped and a sweep that leaves the module is a dead
+    web process with no report. 14.04's table blanks k_stubs, so the seeding
+    path has to fall through to an inherited table -- and refuse every entry
+    that does not verify byte-for-byte. Both are covered here.
 
     The mock primitive models the real carrier: a 0x100-byte window, an aim
     that fails outside the mapping, and reads that must not be cached.
@@ -173,21 +182,16 @@ function relocate(p, base, centerRva, pattern, span) {
   return { hits: hits, why: null };
 }
 
-let yields = 0;
-function yieldToBrowser() {
-  yields++;
-  return Promise.resolve();
-}
-
-async function scanStubs(p, base, len) {
-  const found = new Map();
+/*
+    sweepStubs, as it now exists in probe1404.js: synchronous, and returning a
+    plain array of [num, rva] pairs rather than a Map. The array matters --
+    the census merges it into the seeded Map without allocating a second one.
+*/
+function sweepStubs(p, base, len) {
+  const found = [];
   const CHUNK = 0x1000;
-  const REPORT_EVERY = 16; /* 0x10000 bytes */
   for (let o = 0; o < len; o += CHUNK) {
     const n = Math.min(CHUNK, len - o);
-    if (o !== 0 && o % (CHUNK * REPORT_EVERY) === 0) {
-      await yieldToBrowser();
-    }
     let buf;
     try {
       buf = readBlock(p, base.add32(o), n);
@@ -200,10 +204,62 @@ async function scanStubs(p, base, len) {
       if (buf[i + 10] !== 0x0f || buf[i + 11] !== 0x05) continue;
       const num =
         buf[i + 3] | (buf[i + 4] << 8) | (buf[i + 5] << 16) | (buf[i + 6] << 24);
-      if (!found.has(num)) found.set(num, o + i);
+      let seen = false;
+      for (let k = 0; k < found.length; k++) {
+        if (found[k][0] === num) {
+          seen = true;
+          break;
+        }
+      }
+      if (!seen) found.push([num, o + i]);
     }
   }
   return { found: found, stoppedAt: null, why: null };
+}
+
+/*
+    stubMatches, as it now exists in probe1404.js. This is the function that
+    replaced the sweep: one read8, an exact encoding check, and a refusal to
+    accept anything that does not decode to the syscall number asked for.
+*/
+function stubMatches(p, base, rva, num) {
+  let v;
+  try {
+    v = p.read8(base.add32(rva));
+  } catch (e) {
+    return false;
+  }
+  if ((v.low & 0x00ffffff) !== 0xc0c748) return false;
+  if (v.hi >>> 24 !== 0x49) return false;
+  return (((v.low >>> 24) | ((v.hi & 0x00ffffff) << 8)) >>> 0) === num;
+}
+
+/*
+    seedStubs, the shape of stage 5's inner loop: walk every table/bases pair,
+    verify each entry, keep whichever pair proves the most.
+*/
+function seedStubs(p, tables, bases, wanted) {
+  let best = new Map();
+  let usedBase = null;
+  let usedTable = null;
+  for (const [tableName, table] of tables) {
+    for (const [baseName, base] of bases) {
+      const found = new Map();
+      for (const [name, num] of wanted) {
+        const rva = table[num];
+        if (rva === undefined) continue;
+        if (stubMatches(p, base, rva, num)) found.set(num, rva);
+      }
+      if (found.size > best.size) {
+        best = found;
+        usedBase = baseName;
+        usedTable = tableName;
+      }
+      if (best.size === wanted.length) break;
+    }
+    if (best.size === wanted.length) break;
+  }
+  return { stubs: best, usedBase: usedBase, usedTable: usedTable };
 }
 
 /* ----------------------------------------------------------------- tests */
@@ -269,65 +325,137 @@ console.log("relocate");
   check("span underflow is refused", under.hits.length === 0 && !!under.why);
 }
 
-console.log("scanStubs");
+console.log("sweepStubs");
 {
   aims = 0;
-  yields = 0;
-  const r = await scanStubs(p, base, MODULE_LEN);
+  const r = sweepStubs(p, base, MODULE_LEN);
   check("stoppedAt is null", r.stoppedAt === null, String(r.why));
   check(
     "found exactly the planted syscalls",
-    r.found.size === planted.size,
-    "found " + r.found.size + " of " + planted.size,
+    r.found.length === planted.size,
+    "found " + r.found.length + " of " + planted.size,
   );
   let allOk = true;
   for (const [off, num] of planted) {
-    const got = r.found.get(num);
-    if (got !== off) {
+    const hit = r.found.find((e) => e[0] === num);
+    if (!hit || hit[1] !== off) {
       allOk = false;
       console.log(
-        "        syscall " + num + " -> 0x" + (got === undefined ? "MISSING" : got.toString(16)) +
+        "        syscall " + num + " -> " +
+          (hit ? "0x" + hit[1].toString(16) : "MISSING") +
           ", want 0x" + off.toString(16),
       );
     }
   }
   check("every syscall at the right offset", allOk);
-  check("decoy rejected", !r.found.has(0x63));
+  check("decoy rejected", !r.found.some((e) => e[0] === 0x63));
   check(
     "one aim per 0x100 bytes plus one per chunk",
     aims <= MODULE_LEN / WINDOW + MODULE_LEN / 0x1000 + 8,
     "aims=" + aims,
   );
+  check("returns pairs, not a Map", Array.isArray(r.found) && Array.isArray(r.found[0]));
+}
+
+console.log("stubMatches");
+{
+  aims = 0;
+  check("accepts a real stub", stubMatches(p, base, 0x000010, 20));
   check(
-    "yields often enough to keep the page painting",
-    yields === MODULE_LEN / 0x10000 - 1,
-    "yields=" + yields,
+    "rejects the right rva with the wrong number",
+    !stubMatches(p, base, 0x000010, 21),
   );
+  check(
+    "rejects a stale rva",
+    !stubMatches(p, base, 0x000010 + 0x40, 20),
+  );
+  check(
+    "rejects the decoy prefix",
+    !stubMatches(p, base, 0x5000, 0x63),
+  );
+  check("one aim, one read", aims === 4, "aims=" + aims);
+}
+
+console.log("seedStubs");
+{
+  const wanted = [
+    ["getpid", 20],
+    ["getuid", 23],
+    ["thr_self", 328],
+  ];
+  const liveTable = {};
+  for (const [off, num] of planted) liveTable[num] = off;
+
+  /* the honest case: native table, correct base */
+  const honest = seedStubs(p, [["native", liveTable]], [["realigned", base]], wanted);
+  check("resolves every entry", honest.stubs.size === wanted.length,
+    "got " + honest.stubs.size);
+  check("records the table it used", honest.usedTable === "native", String(honest.usedTable));
+
+  /*
+     the 14.04 case: the native table is blank, exactly as PS4["14.00"] sets it.
+     stage 5 must fall through to the inherited table rather than resolving zero.
+  */
+  const stale = {};
+  for (const [name, num] of wanted) stale[num] = liveTable[num];
+  stale[23] = 0x1000; /* wrong place -- verifiable, so it must be refused */
+  const fallback = seedStubs(
+    p,
+    [["native", {}], ["13.52", stale]],
+    [["realigned", base]],
+    wanted,
+  );
+  check("blank native table falls through", fallback.usedTable === "13.52",
+    "used " + fallback.usedTable);
+  check("stale rva is refused, the rest survive", fallback.stubs.size === wanted.length - 1,
+    "got " + fallback.stubs.size);
+  check("the refused entry is the stale one", !fallback.stubs.has(23));
+
+  /* a table entry that is simply absent must not be invented */
+  const partial = seedStubs(
+    p,
+    [["native", { 20: 0x10 }]],
+    [["realigned", base]],
+    wanted,
+  );
+  check("absent entries are skipped, not guessed", partial.stubs.size === 1,
+    "got " + partial.stubs.size);
 }
 
 console.log("base selection");
 {
   /* the raw base is 0x3d80 too low -- exactly the realignment seen on 14.04 */
   const rawBase = base.sub32(0x3d80);
-  const rawScan = await scanStubs(p, rawBase, MODULE_LEN);
-  const realigned = await scanStubs(p, base, MODULE_LEN);
+  const rawScan = sweepStubs(p, rawBase, MODULE_LEN);
+  const realigned = sweepStubs(p, base, MODULE_LEN);
 
-  check("wrong base finds nothing or less", rawScan.found.size < realigned.found.size,
-    "raw=" + rawScan.found.size + " realigned=" + realigned.found.size);
+  check("wrong base finds nothing or less", rawScan.found.length < realigned.found.length,
+    "raw=" + rawScan.found.length + " realigned=" + realigned.found.length);
 
-  const candidates = [["realigned", base], ["raw", rawBase]];
-  let best = new Map();
-  let used = null;
-  for (const [label, b] of candidates) {
-    const r = await scanStubs(p, b, MODULE_LEN);
-    if (r.found.size > best.size) {
-      best = r.found;
-      used = label;
-    }
-    if (best.size >= 8) break;
-  }
-  check("picks the realigned base", used === "realigned", "picked " + used);
-  check("recovers all stubs", best.size === planted.size);
+  /*
+     and the same wrongness through the seeding path: every rva lands on the
+     wrong bytes, so every match must fail. a wrong base cannot silently
+     produce a working stub.
+  */
+  const liveTable = {};
+  for (const [off, num] of planted) liveTable[num] = off;
+  const wanted = Array.from(planted, ([off, num]) => ["s" + num, num]);
+  const onRaw = seedStubs(p, [["native", liveTable]], [["raw", rawBase]], wanted);
+  const onReal = seedStubs(p, [["native", liveTable]], [["realigned", base]], wanted);
+  check("seeding refuses the wrong base", onRaw.stubs.size === 0,
+    "got " + onRaw.stubs.size);
+  check("seeding accepts the right base", onReal.stubs.size === wanted.length,
+    "got " + onReal.stubs.size);
+
+  /* and the candidate loop must pick the realigned one when both are offered */
+  const picked = seedStubs(
+    p,
+    [["native", liveTable]],
+    [["realigned", base], ["raw", rawBase]],
+    wanted,
+  );
+  check("picks the realigned base", picked.usedBase === "realigned",
+    "picked " + picked.usedBase);
 }
 
 console.log("bounds");
