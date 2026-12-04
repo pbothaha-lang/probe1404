@@ -1,205 +1,269 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="ember">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>probe1404</title>
-<style>
-  * { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; min-height: 100%; }
-  body {
-    background: #0a0b0d;
-    color: #c8d0d8;
-    font: 15px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 24px;
-  }
-  .panel {
-    width: 100%;
-    max-width: 640px;
-    border: 1px solid #23272e;
-    background: #0d0f12;
-    padding: 28px 26px 22px;
-  }
-  .eyebrow {
-    font-size: 11px;
-    letter-spacing: .22em;
-    text-transform: uppercase;
-    color: #5b6572;
-    margin: 0 0 6px;
-  }
-  h1 {
-    margin: 0 0 4px;
-    font-size: 30px;
-    font-weight: 600;
-    letter-spacing: -.01em;
-    color: #eef3f8;
-  }
-  .sub {
-    margin: 0 0 22px;
-    font-size: 13px;
-    color: #7d8794;
-  }
-  .fw {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 10px 12px;
-    background: #0a0c0f;
-    border: 1px solid #1c2027;
-    margin: 0 0 20px;
-    font-size: 13px;
-  }
-  .dot {
-    width: 8px; height: 8px;
-    border-radius: 50%;
-    background: #3a4048;
-    flex: 0 0 auto;
-  }
-  .dot.ok   { background: #37d67a; box-shadow: 0 0 8px #37d67a66; }
-  .dot.warn { background: #ffb020; box-shadow: 0 0 8px #ffb02066; }
-  .dot.bad  { background: #ff4d4d; box-shadow: 0 0 8px #ff4d4d66; }
-  .fw b { color: #dde5ee; font-weight: 600; }
-  .fw span { color: #6b7480; }
-
-  .start {
-    display: block;
-    width: 100%;
-    padding: 26px 20px;
-    text-align: center;
-    text-decoration: none;
-    background: #14171c;
-    border: 1px solid #2b313a;
-    color: #eef3f8;
-    font: inherit;
-    font-size: 19px;
-    font-weight: 600;
-    letter-spacing: .16em;
-    text-transform: uppercase;
-    transition: border-color .12s, background .12s, color .12s;
-  }
-  .start:hover, .start:focus {
-    background: #1a1e24;
-    border-color: #ff2d2d;
-    color: #fff;
-    outline: none;
-  }
-  .start small {
-    display: block;
-    margin-top: 8px;
-    font-size: 11px;
-    font-weight: 400;
-    letter-spacing: .1em;
-    color: #6b7480;
-    text-transform: none;
-  }
-  .start:hover small, .start:focus small { color: #9aa5b1; }
-
-  .note {
-    margin: 20px 0 0;
-    padding: 14px 14px;
-    border-left: 2px solid #2b313a;
-    background: #0a0c0f;
-    font-size: 12.5px;
-    line-height: 1.65;
-    color: #7d8794;
-  }
-  .note b { color: #b9c2cc; font-weight: 600; }
-  .note code {
-    color: #9fd3ff;
-    font-size: 12px;
-    word-break: break-all;
-  }
-  .note .warn { color: #ffb020; }
-
-  footer {
-    margin-top: 18px;
-    padding-top: 14px;
-    border-top: 1px solid #1c2027;
-    font-size: 11.5px;
-    color: #4e5763;
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    flex-wrap: wrap;
-  }
-  footer a { color: #6b7480; text-decoration: none; }
-  footer a:hover { color: #9fd3ff; }
-</style>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<title>EMBER — PS4 exploit host</title>
+<meta name="description" content="EMBER is a PlayStation 4 exploit host. Firmware 14.04 target: WebKit gate probe.">
+<meta name="theme-color" content="#0c0908">
+<link rel="stylesheet" href="design.css?v=1">
+<script>
+  /*
+      The theme is applied before the body renders, otherwise the page paints
+      in the default palette and snaps to the saved one a frame later, which
+      on a console reads as a flicker rather than a preference.
+  */
+  (function () {
+    try {
+      var t = localStorage.getItem("ember.theme");
+      if (t) document.documentElement.setAttribute("data-theme", t);
+    } catch (e) {}
+  })();
+</script>
 </head>
 <body>
-<main class="panel">
 
-  <p class="eyebrow">firmware gate</p>
-  <h1>probe1404</h1>
-  <p class="sub">Does the WebKit primitive still land on 14.04?</p>
+<header class="toolbar">
+  <button class="icon" id="btn-about" title="About" aria-label="About">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+      <circle cx="12" cy="12" r="9"></circle>
+      <path d="M12 11v6"></path>
+      <path d="M12 7.6v.1"></path>
+    </svg>
+  </button>
+  <button class="icon" id="btn-theme" title="Theme" aria-label="Theme">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+      <path d="M12 3a9 9 0 1 0 0 18c1 0 1.8-.8 1.8-1.8 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-1 .8-1.8 1.8-1.8H17a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"></path>
+      <circle cx="8" cy="10" r="1"></circle>
+      <circle cx="12" cy="7.5" r="1"></circle>
+      <circle cx="16" cy="10" r="1"></circle>
+    </svg>
+  </button>
+  <span class="spacer"></span>
+  <button class="pill" id="btn-reload">Reload</button>
+</header>
 
-  <div class="fw">
-    <i class="dot" id="dot"></i>
-    <span id="fwline">reading firmware&hellip;</span>
+<main class="stage">
+
+  <button class="orb" id="orb" aria-label="Start">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+      <path d="M12 2.2 15.4 9.6 21.8 12 15.4 14.4 12 21.8 8.6 14.4 2.2 12 8.6 9.6Z"></path>
+      <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"></circle>
+    </svg>
+  </button>
+
+  <p class="hint" id="hint">press cross to start</p>
+
+  <h1 class="title">EMBER</h1>
+  <p class="subtitle">PlayStation 4 exploit host — WebKit gate for firmware 14.04.</p>
+
+  <div class="readout">
+    <div class="row">
+      <span class="key">firmware</span>
+      <span class="val" id="fw">reading…</span>
+    </div>
+    <div class="row">
+      <span class="key">chain</span>
+      <span class="val" id="chain">—</span>
+    </div>
+    <div class="row">
+      <span class="key">build</span>
+      <span class="val" id="build">r10</span>
+    </div>
   </div>
 
-  <a class="start" id="start" href="probe1404.html?v=r9" autofocus>
+  <a class="start" id="start" href="probe1404.html?v=r10">
     Start
-    <small>runs the probe &mdash; nothing is written to the kernel</small>
+    <small>builds the WebKit primitive — writes nothing to the kernel</small>
   </a>
 
-  <div class="note">
-    <b>This is not a jailbreak.</b> It builds the slopkit primitive, verifies
-    all 15 WebKit gadgets against the 14.02 table, proves the syscall gate, and
-    reports whether <code>/dev/apm</code> still clones. It opens no
-    <code>/dev/apm</code> unit twice, arms no kqueue, and writes no kernel byte.
-    <br><br>
-    A failure costs a page reload. The report tells us whether 14.04 is a table
-    port or needs a fresh bug.
+  <div class="chips">
+    <a class="chip" href="memtest.html">memtest</a>
+    <a class="chip" href="probe1404.html?report=1&amp;v=r10">last report</a>
+    <a class="chip" href="probe1404.html?verbose=1&amp;v=r10">verbose run</a>
   </div>
-
-  <footer>
-    <span id="build">probe1404 &middot; 2026-12-04</span>
-    <span>
-      <a href="memtest.html">memtest</a>
-      &middot;
-      <a href="probe1404.html?report=1&amp;v=r9">last report</a>
-      &middot;
-      <a href="probe1404.html?verbose=1&amp;v=r9">verbose run</a>
-    </span>
-  </footer>
 
 </main>
 
+<footer class="foot">
+  <span class="stamp">EMBER · probe1404</span>
+  <span id="foot-note">not a jailbreak — a gate that reports what it finds</span>
+</footer>
+
+<!-- about -->
+<div class="sheet-back" id="sheet-about">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="about-h">
+    <h2 id="about-h">About</h2>
+    <p>
+      <b>EMBER</b> is a PlayStation 4 exploit host. This build targets firmware
+      <b>14.04</b>, which no public chain covers yet.
+    </p>
+    <p>
+      The gate builds the WebKit primitive, verifies every gadget against the
+      known table, resolves the libkernel syscall stubs, and reports what it
+      finds. It opens no <code>/dev/apm</code> unit twice, arms no kqueue, and
+      writes no kernel byte.
+    </p>
+    <p>
+      A failure costs a page reload. The report says whether 14.04 is a table
+      port or needs a fresh bug.
+    </p>
+    <button class="close" data-close>Close</button>
+  </div>
+</div>
+
+<!-- theme -->
+<div class="sheet-back" id="sheet-theme">
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="theme-h">
+    <h2 id="theme-h">Theme</h2>
+    <p>Three palettes. The choice is kept on the console.</p>
+    <div class="themes">
+      <button class="swatch" data-set="ember" style="color:#ff6a1a" aria-pressed="true">
+        <i></i>Ember
+      </button>
+      <button class="swatch" data-set="arctic" style="color:#38bdf8" aria-pressed="false">
+        <i></i>Arctic
+      </button>
+      <button class="swatch" data-set="moss" style="color:#6ee7a8" aria-pressed="false">
+        <i></i>Moss
+      </button>
+    </div>
+    <button class="close" data-close>Close</button>
+  </div>
+</div>
+
 <script>
 (function () {
+  "use strict";
+
+  var root = document.documentElement;
+  var fwEl = document.getElementById("fw");
+  var chainEl = document.getElementById("chain");
+  var buildEl = document.getElementById("build");
+  var hintEl = document.getElementById("hint");
+  var startEl = document.getElementById("start");
+  var footEl = document.getElementById("foot-note");
+
+  /* ------------------------------------------------------------ firmware */
+
+  var TARGET = "14.04";
   var ua = navigator.userAgent || "";
-  var dot = document.getElementById("dot");
-  var line = document.getElementById("fwline");
-
   var m = ua.match(/PlayStation\s+4[\/ ](\d+)\.(\d+)/);
+
+  function setVal(el, text, cls) {
+    el.textContent = text;
+    el.className = "val" + (cls ? " " + cls : "");
+  }
+
   if (!m) {
-    dot.className = "dot warn";
-    line.innerHTML =
-      "not a PlayStation &mdash; <span>this page is meant for the console</span>";
-    return;
-  }
-
-  var major = m[1];
-  var minor = m[2];
-  var key = major + "." + minor;
-
-  if (key === "14.04") {
-    dot.className = "dot ok";
-    line.innerHTML =
-      "PlayStation 4 &mdash; <b>" + key + "</b> <span>target firmware</span>";
-  } else if (key === "14.00" || key === "14.02") {
-    dot.className = "dot warn";
-    line.innerHTML =
-      "PlayStation 4 &mdash; <b>" + key + "</b> <span>known chain exists; the probe still runs</span>";
+    setVal(fwEl, "not a console", "warn");
+    setVal(chainEl, "—", "warn");
+    hintEl.textContent = "this page is built for the PS4 browser";
+    footEl.textContent = "opened outside a PlayStation — results will not apply";
   } else {
-    dot.className = "dot warn";
-    line.innerHTML =
-      "PlayStation 4 &mdash; <b>" + key + "</b> <span>not the target; results may not apply</span>";
+    var key = m[1] + "." + m[2];
+    if (key === TARGET) {
+      setVal(fwEl, key, "ok");
+      setVal(chainEl, "none public — probe", "");
+      footEl.textContent = "target firmware — the gate reports what it finds";
+    } else if (key === "14.00" || key === "14.02") {
+      setVal(fwEl, key, "warn");
+      setVal(chainEl, "slopkit + afterglow", "warn");
+      footEl.textContent = "known chain exists on this firmware — the probe still runs";
+    } else {
+      setVal(fwEl, key, "warn");
+      setVal(chainEl, "unknown to this build", "warn");
+      footEl.textContent = "not the target firmware — results may not apply";
+    }
   }
+
+  /* --------------------------------------------------------------- sheets */
+
+  function openSheet(id) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.classList.add("open");
+    var first = el.querySelector("button");
+    if (first) first.focus();
+  }
+
+  function closeSheets() {
+    var open = document.querySelectorAll(".sheet-back.open");
+    for (var i = 0; i < open.length; i++) open[i].classList.remove("open");
+  }
+
+  document.getElementById("btn-about").addEventListener("click", function () {
+    openSheet("sheet-about");
+  });
+  document.getElementById("btn-theme").addEventListener("click", function () {
+    openSheet("sheet-theme");
+  });
+  document.getElementById("btn-reload").addEventListener("click", function () {
+    location.reload();
+  });
+
+  /* clicking the backdrop closes; clicking the sheet does not */
+  var backs = document.querySelectorAll(".sheet-back");
+  for (var b = 0; b < backs.length; b++) {
+    backs[b].addEventListener("click", function (e) {
+      if (e.target === this) closeSheets();
+    });
+  }
+
+  var closers = document.querySelectorAll("[data-close]");
+  for (var c = 0; c < closers.length; c++) {
+    closers[c].addEventListener("click", closeSheets);
+  }
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") closeSheets();
+  });
+
+  /* ---------------------------------------------------------------- theme */
+
+  var swatches = document.querySelectorAll(".swatch");
+
+  function paintTheme(name) {
+    root.setAttribute("data-theme", name);
+    for (var i = 0; i < swatches.length; i++) {
+      swatches[i].setAttribute(
+        "aria-pressed",
+        swatches[i].getAttribute("data-set") === name ? "true" : "false"
+      );
+    }
+    try {
+      localStorage.setItem("ember.theme", name);
+    } catch (e) {}
+  }
+
+  for (var s = 0; s < swatches.length; s++) {
+    swatches[s].addEventListener("click", function () {
+      paintTheme(this.getAttribute("data-set"));
+    });
+  }
+
+  /* reflect whatever the pre-paint script already applied */
+  paintTheme(root.getAttribute("data-theme") || "ember");
+
+  /* ------------------------------------------------------- the big button */
+
+  /* the orb and the start button do the same thing; the orb is the one a
+     controller lands on first, so it takes focus without stealing the page */
+  document.getElementById("orb").addEventListener("click", function () {
+    location.href = startEl.getAttribute("href");
+  });
+
+  /* --------------------------------------------------------------- build */
+
+  /*
+      The build id is read from the start link rather than written twice. If
+      the two ever disagree, the link is the truth, because that is what the
+      console is about to load.
+  */
+  (function () {
+    var v = (startEl.getAttribute("href") || "").match(/v=([a-z0-9.]+)/i);
+    if (v) buildEl.textContent = v[1];
+  })();
 })();
 </script>
 </body>

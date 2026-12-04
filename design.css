@@ -1,0 +1,494 @@
+/*
+    ember -- landing page design
+
+    Layout follows the shape a console exploit host wants: one centered
+    stage, a toolbar that stays out of the way, and nothing that needs a
+    mouse. Everything below is written for the PS4 browser first -- no CDN,
+    no framework, no backdrop-filter, no :has(). WebKit 605 on firmware
+    14.04 renders all of it.
+
+    Colours are three variables per theme. Change --accent and the whole page
+    follows, because nothing else is allowed to name a colour directly.
+*/
+
+/* ---------------------------------------------------------------- palettes */
+
+:root,
+[data-theme="ember"] {
+  --bg:        #0c0908;
+  --bg-deep:   #080606;
+  --surface:   #16110e;
+  --surface-2: #1e1713;
+  --line:      #2c231d;
+  --line-soft: #221a15;
+  --text:      #f3ece6;
+  --muted:     #9c8b7d;
+  --faint:     #6b5d52;
+  --accent:    #ff6a1a;
+  --accent-2:  #ffa04d;
+  --accent-in: #1a0d05;
+  --ok:        #5ee38b;
+  --bad:       #ff6b6b;
+}
+
+[data-theme="arctic"] {
+  --bg:        #07090c;
+  --bg-deep:   #05070a;
+  --surface:   #101519;
+  --surface-2: #161d23;
+  --line:      #222c34;
+  --line-soft: #1a222a;
+  --text:      #eaf2f8;
+  --muted:     #8a9aa6;
+  --faint:     #5d6b76;
+  --accent:    #38bdf8;
+  --accent-2:  #7dd3fc;
+  --accent-in: #04141d;
+  --ok:        #4ade80;
+  --bad:       #f87171;
+}
+
+[data-theme="moss"] {
+  --bg:        #080b09;
+  --bg-deep:   #060907;
+  --surface:   #101613;
+  --surface-2: #161e19;
+  --line:      #212d26;
+  --line-soft: #1a231d;
+  --text:      #ecf4ef;
+  --muted:     #8b9d93;
+  --faint:     #5c6b62;
+  --accent:    #6ee7a8;
+  --accent-2:  #a7f3d0;
+  --accent-in: #04150c;
+  --ok:        #6ee7a8;
+  --bad:       #f87171;
+}
+
+/* ------------------------------------------------------------------ reset */
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.55 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+a { color: inherit; text-decoration: none; }
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 0;
+}
+
+/* the stage sits under a soft radial so the orb has something to sit on */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background:
+    radial-gradient(60% 45% at 50% 38%, var(--surface-2) 0%, transparent 70%),
+    radial-gradient(90% 60% at 50% 0%, var(--surface) 0%, transparent 60%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ---------------------------------------------------------------- toolbar */
+
+.toolbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 18px 20px;
+}
+
+.toolbar .spacer { flex: 1 1 auto; }
+
+.icon {
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 11px;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  color: var(--muted);
+  transition: color .12s, border-color .12s, background .12s;
+}
+
+.icon:hover,
+.icon:focus {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--surface-2);
+  outline: none;
+}
+
+.icon svg { width: 20px; height: 20px; display: block; }
+
+.pill {
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 11px;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  color: var(--muted);
+  font-size: 13px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  transition: color .12s, border-color .12s;
+}
+
+.pill:hover,
+.pill:focus {
+  color: var(--accent);
+  border-color: var(--accent);
+  outline: none;
+}
+
+/* ------------------------------------------------------------------ stage */
+
+.stage {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 96px 24px 40px;
+}
+
+/* the orb: a ring with the mark inside, and a halo that only lights on hover */
+.orb {
+  position: relative;
+  width: 148px;
+  height: 148px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  transition: border-color .18s, transform .18s, box-shadow .18s;
+}
+
+.orb::after {
+  content: "";
+  position: absolute;
+  inset: -18px;
+  border-radius: 50%;
+  border: 1px solid var(--line-soft);
+  opacity: .6;
+  transition: opacity .18s, border-color .18s;
+  pointer-events: none;
+}
+
+.orb svg {
+  width: 66px;
+  height: 66px;
+  display: block;
+  color: var(--accent);
+  transition: color .18s;
+}
+
+.orb:hover,
+.orb:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 44px -6px var(--accent);
+  outline: none;
+}
+
+.orb:hover::after,
+.orb:focus::after {
+  opacity: 1;
+  border-color: var(--accent);
+}
+
+.hint {
+  margin: 26px 0 0;
+  font-size: 13px;
+  letter-spacing: .22em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.title {
+  margin: 18px 0 0;
+  font-size: 44px;
+  line-height: 1;
+  font-weight: 700;
+  letter-spacing: .3em;
+  text-indent: .3em;
+  color: var(--text);
+}
+
+.subtitle {
+  margin: 14px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+  max-width: 34em;
+}
+
+/* firmware + chain read as two lines of instrument output, not prose */
+.readout {
+  margin: 30px 0 0;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 20px;
+  background: var(--bg-deep);
+  border: 1px solid var(--line-soft);
+  border-radius: 10px;
+  font: 13px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color: var(--muted);
+  min-width: 260px;
+}
+
+.readout .row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.readout .key {
+  color: var(--faint);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  font-size: 11px;
+}
+
+.readout .val { color: var(--text); }
+.readout .val.ok { color: var(--ok); }
+.readout .val.warn { color: var(--accent); }
+.readout .val.bad { color: var(--bad); }
+
+/* the one button that matters */
+.start {
+  display: block;
+  margin: 34px 0 0;
+  min-width: 280px;
+  padding: 22px 40px;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--accent-in);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: .24em;
+  text-indent: .24em;
+  text-transform: uppercase;
+  border: 1px solid var(--accent);
+  transition: background .14s, box-shadow .14s, transform .14s;
+}
+
+.start:hover,
+.start:focus {
+  background: var(--accent-2);
+  border-color: var(--accent-2);
+  box-shadow: 0 0 40px -8px var(--accent);
+  outline: none;
+}
+
+.start small {
+  display: block;
+  margin-top: 9px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: .1em;
+  text-indent: 0;
+  text-transform: none;
+  opacity: .72;
+}
+
+.chips {
+  margin: 26px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.chip {
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: .08em;
+  transition: color .12s, border-color .12s;
+}
+
+.chip:hover,
+.chip:focus {
+  color: var(--accent);
+  border-color: var(--accent);
+  outline: none;
+}
+
+/* ----------------------------------------------------------------- footer */
+
+.foot {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 24px;
+  font-size: 12px;
+  color: var(--faint);
+  border-top: 1px solid var(--line-soft);
+}
+
+.foot .stamp {
+  font: 12px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  letter-spacing: .1em;
+}
+
+/* ----------------------------------------------------------------- sheets */
+
+.sheet-back {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(0, 0, 0, .72);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.sheet-back.open { display: flex; }
+
+.sheet {
+  width: 100%;
+  max-width: 460px;
+  max-height: 80vh;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 24px;
+  text-align: left;
+}
+
+.sheet h2 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  letter-spacing: .2em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.sheet p {
+  margin: 0 0 14px;
+  font-size: 13.5px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+
+.sheet p:last-of-type { margin-bottom: 0; }
+
+.sheet code {
+  font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color: var(--text);
+  background: var(--bg-deep);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.themes {
+  display: flex;
+  gap: 10px;
+  margin: 4px 0 20px;
+}
+
+.swatch {
+  flex: 1 1 0;
+  padding: 14px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg-deep);
+  text-align: center;
+  font-size: 12px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  transition: border-color .12s, color .12s;
+}
+
+.swatch i {
+  display: block;
+  width: 100%;
+  height: 5px;
+  border-radius: 3px;
+  margin-bottom: 10px;
+  background: currentColor;
+}
+
+.swatch[aria-pressed="true"] {
+  border-color: currentColor;
+  color: var(--text);
+}
+
+.swatch:hover,
+.swatch:focus { outline: none; border-color: currentColor; }
+
+.close {
+  width: 100%;
+  margin-top: 20px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  transition: border-color .12s, color .12s;
+}
+
+.close:hover,
+.close:focus { border-color: var(--accent); color: var(--accent); outline: none; }
+
+/* ------------------------------------------------------------- small view */
+
+@media (max-height: 620px) {
+  .stage { padding-top: 76px; }
+  .orb { width: 112px; height: 112px; }
+  .orb svg { width: 50px; height: 50px; }
+  .title { font-size: 34px; }
+  .hint { margin-top: 18px; }
+  .readout { margin-top: 20px; }
+  .start { margin-top: 22px; padding: 18px 32px; }
+}
+
+@media (max-width: 520px) {
+  .title { font-size: 32px; letter-spacing: .22em; text-indent: .22em; }
+  .start { min-width: 0; width: 100%; }
+  .foot { flex-direction: column; align-items: flex-start; gap: 6px; }
+}

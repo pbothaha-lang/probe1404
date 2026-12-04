@@ -44,12 +44,12 @@
     Bump BUILD here and the script src in probe1404.html together. If the two
     ever disagree, the header shows it.
 */
-import { establishPrimitive } from "./core.js?v=r9";
-import { installWindowP, pairStatus } from "./mem.js?v=r9";
-import { int64 } from "./int64.js?v=r9";
-import { PS4 } from "./ps4_offsets.js?v=r9";
+import { establishPrimitive } from "./core.js?v=r10";
+import { installWindowP, pairStatus } from "./mem.js?v=r10";
+import { int64 } from "./int64.js?v=r10";
+import { PS4 } from "./ps4_offsets.js?v=r10";
 
-const BUILD = "r9";
+const BUILD = "r10";
 
 /* ------------------------------------------------------------------ report */
 
@@ -91,15 +91,23 @@ const CHECKPOINT_KEY = "probe1404.scan";
     read back with ?report=1 instead of being lost.
 */
 const REPORT_KEY = "probe1404.report";
-const REPORT_EVERY = 5; /* lines between writes -- storage is not free */
+const REPORT_EVERY = 1; /* every line -- storage on the console is cheap, a lost run is not */
 let savedAt = 0;
 let reportStarted = false;
+let reportBroken = false;
+let persistEnabled = true;
 
 function persistReport(final) {
+  if (reportBroken || !persistEnabled) return;
   /*
       The first line always writes. A run that dies in the primitive never
       reaches twenty lines, and that is exactly the run whose log is worth
       having -- the build id, the user agent and the last stage it named.
+
+      Every line after that writes too. An earlier build batched them every
+      five and a hardware run still came back with a single line saved, which
+      is worse than no log at all: it looks like a report and contains
+      nothing. A few hundred small writes cost nothing next to a run.
   */
   if (!final && reportStarted && lines.length - savedAt < REPORT_EVERY) return;
   savedAt = lines.length;
@@ -107,10 +115,10 @@ function persistReport(final) {
   try {
     /*
         Storage on the console is small and a rewrite costs real time, so only
-        the tail is kept. 400 lines is more than any run has produced, and if a
+        the tail is kept. 200 lines is more than any run has produced, and if a
         longer one ever appears the interesting end is the part that survives.
     */
-    const tail = lines.length > 400 ? lines.slice(lines.length - 400) : lines;
+    const tail = lines.length > 200 ? lines.slice(lines.length - 200) : lines;
     localStorage.setItem(
       REPORT_KEY,
       JSON.stringify({
@@ -121,7 +129,12 @@ function persistReport(final) {
       }),
     );
   } catch (e) {
-    /* quota or storage disabled -- the on-screen report still works */
+    /* storage refused -- stop trying, and say so once so the log is honest */
+    reportBroken = true;
+    if (outEl) {
+      outEl.textContent =
+        lines.join("\n") + "\n    (could not persist the log -- storage refused)";
+    }
   }
 }
 
@@ -191,6 +204,15 @@ function verdict(code, detail) {
     loaded on a console that has just crashed.
 */
 function showSavedReport() {
+  /*
+      Reading a report must not write one. say() persists as it goes, so
+      without this the act of viewing a saved report would overwrite it with
+      the four header lines of the viewer -- and the next look would show
+      those instead of the run. It also stops a viewer tab from clobbering a
+      probe tab that is still running in the same process.
+  */
+  persistEnabled = false;
+
   let saved = null;
   try {
     saved = JSON.parse(localStorage.getItem(REPORT_KEY) || "null");
@@ -437,10 +459,24 @@ async function main() {
 
   /* -- stage 1: the primitive ------------------------------------------ */
 
+  /*
+      One attempt by default, not eight.
+
+      A failed placement is not free: every attempt allocates a 0x50001-slot
+      array, ~65534 filler objects and a set of drain buffers, and the garbage
+      survives because the page cannot ask for a collection. Eight attempts on
+      a heap that is already carrying six earlier runs is how a console ends up
+      unable to place anything at all -- and the retry loop then reports that
+      as eight failures, which looks like a firmware problem and is not.
+
+      One attempt per load keeps the cost of a miss at one attempt, and the
+      next load starts from a heap that is no worse than the last.
+      ?attempts=N raises it back, for a console known to be clean.
+  */
   const ATTEMPTS = (function () {
     const q = parseInt(params.get("attempts") || "", 10);
     if (q > 0 && q <= 32) return q;
-    return 8;
+    return 1;
   })();
 
   say("");
@@ -450,7 +486,17 @@ async function main() {
     carrier = await establishPrimitive({
       maxAttempts: ATTEMPTS,
       onEvent: function (t, d, a) {
-        if (/FAIL|ERROR|THREW|RETRY|ABORT|PASS|OK/i.test(t)) {
+        /*
+            The filter used to keep only FAIL/ERROR/THREW/RETRY/PASS/OK, which
+            meant SSV-PLACEMENT-MISS -- the one event that carries the actual
+            exception text for a placement failure -- was dropped, and the log
+            showed a retry with no reason attached. Anything that names a miss
+            or a placement is kept now, and ?verbose=1 keeps everything.
+        */
+        const keep =
+          params.get("verbose") === "1" ||
+          /FAIL|ERROR|THREW|RETRY|ABORT|PASS|OK|MISS|MOVE|GIVE-UP|BARRIER|PLACEMENT|COMPOS/i.test(t);
+        if (keep) {
           say("    " + t + (a != null ? " [" + a + "]" : "") + (d ? "  " + d : ""));
         }
       },
@@ -458,10 +504,16 @@ async function main() {
   } catch (e) {
     say("    establishPrimitive threw: " + (e && e.message ? e.message : e));
     say("");
-    say("    Every attempt failed. On a console that has already run this page");
-    say("    a few times that is usually a full web process, not a patched bug:");
-    say("    close the browser application completely, reopen it, and try once");
-    say("    more before concluding anything about this firmware.");
+    say("    Every attempt failed. A placement failure is a heap-layout miss,");
+    say("    not an allocation failure -- the preflight above already proved the");
+    say("    process can allocate. The usual cause is a web process that has");
+    say("    carried several earlier runs of this page: each one leaves a");
+    say("    0x50001-slot array and 65534 filler objects behind, and nothing a");
+    say("    page can do reclaims them.");
+    say("");
+    say("    Close the browser application completely (hold PS, Close");
+    say("    Application), reopen it, and load this page once. Not a reboot --");
+    say("    the application going away is what frees the process.");
     verdict("PROBE-PRIMITIVE-FAIL", "the primitive did not land in " + ATTEMPTS + " attempts");
     return;
   }
