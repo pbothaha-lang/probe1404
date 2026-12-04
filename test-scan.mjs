@@ -130,8 +130,15 @@ const p = {
 
 /* --------------------------------------------- code lifted from probe1404 */
 
+let blockBuf = null;
+let allocs = 0;
 function readBlock(p, addr, len) {
-  return p.readInto(new Uint8Array(len), addr, len);
+  if (!blockBuf || blockBuf.length < len) {
+    blockBuf = new Uint8Array(len);
+    allocs++;
+  }
+  const view = blockBuf.length === len ? blockBuf : blockBuf.subarray(0, len);
+  return p.readInto(view, addr, len);
 }
 
 function relocate(p, base, centerRva, pattern, span) {
@@ -221,6 +228,25 @@ console.log("readBlock");
     "reads across the window edge",
     buf[0x04] === 0x48 && buf[0x0f] === 0x05,
     "0x04=0x" + buf[0x04].toString(16) + " 0x0f=0x" + buf[0x0f].toString(16),
+  );
+
+  /* the pool must grow to the largest request and then stop growing */
+  const before = allocs;
+  for (let i = 0; i < 50; i++) readBlock(p, base.add32(i * 8), 0x20);
+  check("pool reuses one buffer", allocs === before, "allocs grew by " + (allocs - before));
+
+  const big = readBlock(p, base.add32(0), 0x10000);
+  check("pool grows for a larger request", big.length === 0x10000);
+
+  /* the returned view is only valid until the next call -- the call sites
+     consume it inside one loop iteration, so this documents the contract */
+  const first = readBlock(p, base.add32(0x1ff0), 0x20);
+  const seen = first[0x04];
+  readBlock(p, base.add32(0), 0x20);
+  check(
+    "view is borrowed, not owned",
+    seen === 0x48 && first[0x04] !== 0x48,
+    "aliasing contract changed -- call sites may now be unsafe",
   );
 }
 

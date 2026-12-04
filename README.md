@@ -119,7 +119,9 @@ carries the raw13g host substrate (MIT) and jordyidk's slopkit primitive.
 
 ## Status
 
-**Run on hardware.** PS4 on firmware 14.04, from the console's own browser:
+**Run on hardware.** PS4 on firmware 14.04, from the console's own browser.
+
+### Run 1
 
 ```
 READ-PRIMITIVE-PASS
@@ -131,14 +133,42 @@ libkernelBase 806aa8000
 ```
 
 The primitive lands on 14.04 and the WebKit gadgets have not moved. WebKit is
-unchanged between 14.02 and 14.04. That first run then stopped at stage 5 on a
-bug in this probe — it called `p.readInto`, which `installWindowP` did not
-publish. `mem.js` now publishes it (see `NOTICE.md`), and the scan logic is
-covered by `test-scan.mjs`, which runs offline in Node against a synthetic
-module image: stub discovery across chunk boundaries, gadget relocation inside
-the ±32 KiB span, the uniqueness rule, and the realigned-vs-raw base choice.
+unchanged between 14.02 and 14.04. That run then stopped at stage 5 on a bug in
+this probe — it called `p.readInto`, which `installWindowP` did not publish.
 
-The `libkernel realigned by 0x3d80` line is the open question. `k__error` is
-inherited from 13.52, and a 0x3d80 correction of that size suggests it moved.
-Stage 5 now scans both the realigned and the raw base and reports which one
-carries stubs, so the next run settles it.
+### Run 2
+
+```
+[2] webkitBase 812364000
+    libkernelBase 833498000
+[3] verifying 15 WebKit gadgets
+    15/15 usable
+[5] scanning 0x40000 of libkernel for syscall stubs
+    ... 0x10000 / 0x40000, 0 stubs
+    ... 0x20000 / 0x40000, 0 stubs
+    ... 0x30000 / 0x40000, 298 stubs
+```
+
+**298 distinct syscall stubs.** The realigned `libkernelBase` is correct — the
+`0x3d80` correction was real, and `k__error` did move since 13.52. The first
+0x20000 of libkernel carries no syscall wrappers at all; they begin after that
+and are dense.
+
+The run then died with *"There is not enough free system memory."* That is what
+reading past a module's last mapping looks like from inside WebKit — not a
+throw, a dead web process. The table's `k_scan_stage1` of `0x40000` is inherited
+from 13.52 and is too wide for 14.04.
+
+The default window is now `0x30000`, which is proven readable on this firmware
+and already contains the whole syscall table. `?scan=<hex>` still widens it, at
+the risk of another crash.
+
+### Guarding against the next one
+
+The scan writes its position to `localStorage` every `0x4000` bytes and marks
+itself `done` when it finishes. If the process dies mid-scan, the next load
+reports exactly which offset killed it — and whether the crash was the scan
+window at all.
+
+`test-scan.mjs` covers the scan, the relocation search, the buffer pool and the
+base-selection loop offline against a synthetic module image: 20 checks.
