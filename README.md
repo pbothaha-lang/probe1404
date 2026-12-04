@@ -99,6 +99,27 @@ GADGET-MOVED POP_RDI_RET  table=0x357a0 real=0x357b0 delta=+0x10
 A pattern with too few concrete bytes to be unique is reported as a miss rather
 than guessed. Guessing an address is how a console dies.
 
+#### Reading a run that died
+
+A crash in the primitive does not leave a partial report — it leaves a blank
+page, because the whole web process goes with it. So every line is written
+through to `localStorage` as it is produced (the first line immediately, then
+every five). The last thing saved is the last thing that happened.
+
+Load:
+
+```
+probe1404.html?report=1
+```
+
+That prints the previous run's log and builds nothing — no modules, no imports,
+no allocation — so it works on a console that has just crashed. The header says
+whether the run finished or where it stopped.
+
+The same storage holds the stub census: if a sweep found stubs and then died,
+the table survives and the next run reports how many it inherited before
+spending another sweep to rediscover them.
+
 ---
 
 ## Running it
@@ -123,6 +144,7 @@ Or use GitHub Pages — push the folder and open the published URL on the consol
 | `?verbose=1` | do not truncate log lines |
 | `?attempts=N` | primitive placement attempts, default 8 |
 | `?preflight=0` | skip the memory check before stage 1 |
+| `?report=1` | print the previous run's log and build nothing |
 | `?census=1` | sweep for the full syscall list even when seeding already resolved everything |
 | `?scan=<hex>` | with `?census=1`, override the sweep window (default `0x30000`) |
 
@@ -299,12 +321,35 @@ See *If it says `PROBE-NO-MEMORY`* above.
 The run did prove one thing: build stamping works. `build r5` and the footer
 both said `r5`, so the page was not stale — it was genuinely out of memory.
 
+### Run 6 — memtest
+
+```
+memtest -- allocation headroom
+ua       Mozilla/5.0 (PlayStation; PlayStation 4/14.04) AppleWebKit/605.1.15 ...
+cores    4
+
+  OK    64 KB ... OK    64 MB
+largest single allocation: 64 MB
+no failure up to 64 MB
+
+VERDICT: the browser has room. Run the probe.
+```
+
+Settles the question runs 3–5 were guessing at. The console has memory, the page
+paints, and every allocation up to the top of the ladder succeeds. So the blank
+blue screens were a web process that had already died from an earlier run — not a
+console that cannot give the browser memory, and not a reason to reboot it.
+
+The probe is what fails, and that is the thing to fix.
+
 ### Where stage 5 is now
 
 1. **Seed.** Five `read8` calls against the offset table. If every entry
    verifies, done — no sweep, no risk.
-2. **Sweep, only if seeding fell short.** `0x30000` from the proven base.
-   Synchronous, no yields, checkpoints as it goes.
+2. **Sweep the stub band first**, `0x28000..0x2f000` — every 13.52 stub lives in
+   `0x2b430..0x2d840` and the band travels with the firmware. Only if that comes
+   up short does the full `0x30000` window run. Synchronous, no yields,
+   checkpoints as it goes.
 3. **Print the RVAs that resolved**, in paste-ready form, so the next build seeds
    from a correct table and never sweeps at all.
 
@@ -316,5 +361,5 @@ full syscall list is wanted rather than the five the gate needs.
 
 `test-scan.mjs` runs offline against a synthetic module image: the buffer pool,
 gadget relocation, the sweep, single-read stub verification, the blank-table
-fallback, stale-RVA refusal, base selection, and the seed-then-sweep merge.
-**36 checks.**
+fallback, stale-RVA refusal, base selection, the seed-then-sweep merge, and the
+stub band. **41 checks.**

@@ -44,12 +44,12 @@
     Bump BUILD here and the script src in probe1404.html together. If the two
     ever disagree, the header shows it.
 */
-import { establishPrimitive } from "./core.js?v=r8";
-import { installWindowP, pairStatus } from "./mem.js?v=r8";
-import { int64 } from "./int64.js?v=r8";
-import { PS4 } from "./ps4_offsets.js?v=r8";
+import { establishPrimitive } from "./core.js?v=r9";
+import { installWindowP, pairStatus } from "./mem.js?v=r9";
+import { int64 } from "./int64.js?v=r9";
+import { PS4 } from "./ps4_offsets.js?v=r9";
 
-const BUILD = "r8";
+const BUILD = "r9";
 
 /* ------------------------------------------------------------------ report */
 
@@ -80,6 +80,89 @@ try {
 */
 const CHECKPOINT_KEY = "probe1404.scan";
 
+/*
+    The checkpoint above records where a sweep died. This one records what the
+    run had actually said when it died, because a crash mid-primitive does not
+    leave a partial report -- it leaves a blank page, and a blank page tells us
+    nothing about which stage killed it.
+
+    Every line is written through to storage as it is produced. The last thing
+    saved is therefore the last thing that happened, so a run that dies can be
+    read back with ?report=1 instead of being lost.
+*/
+const REPORT_KEY = "probe1404.report";
+const REPORT_EVERY = 5; /* lines between writes -- storage is not free */
+let savedAt = 0;
+let reportStarted = false;
+
+function persistReport(final) {
+  /*
+      The first line always writes. A run that dies in the primitive never
+      reaches twenty lines, and that is exactly the run whose log is worth
+      having -- the build id, the user agent and the last stage it named.
+  */
+  if (!final && reportStarted && lines.length - savedAt < REPORT_EVERY) return;
+  savedAt = lines.length;
+  reportStarted = true;
+  try {
+    /*
+        Storage on the console is small and a rewrite costs real time, so only
+        the tail is kept. 400 lines is more than any run has produced, and if a
+        longer one ever appears the interesting end is the part that survives.
+    */
+    const tail = lines.length > 400 ? lines.slice(lines.length - 400) : lines;
+    localStorage.setItem(
+      REPORT_KEY,
+      JSON.stringify({
+        build: BUILD,
+        at: Date.now(),
+        final: !!final,
+        lines: tail,
+      }),
+    );
+  } catch (e) {
+    /* quota or storage disabled -- the on-screen report still works */
+  }
+}
+
+const STUBS_KEY = "probe1404.stubs";
+
+/*
+    A sweep that finds stubs and then dies takes its findings with it, because
+    they only ever lived in a Map. The next load then starts from zero and
+    re-reads the same bytes to learn the same thing.
+
+    Writing the table through as it grows means a crashed run still leaves its
+    census behind, and a later run can say "the previous one got this far"
+    instead of pretending nothing happened.
+*/
+function saveStubs(stubs) {
+  try {
+    const flat = [];
+    stubs.forEach(function (rva, num) {
+      flat.push([num, rva]);
+    });
+    localStorage.setItem(
+      STUBS_KEY,
+      JSON.stringify({ build: BUILD, at: Date.now(), stubs: flat }),
+    );
+  } catch (e) {
+    /* quota or storage disabled -- not worth failing a run over */
+  }
+}
+
+function loadStubs() {
+  try {
+    const raw = localStorage.getItem(STUBS_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw);
+    if (!saved || !saved.stubs || !saved.stubs.length) return null;
+    return saved;
+  } catch (e) {
+    return null;
+  }
+}
+
 function say(s) {
   lines.push(String(s));
   if (lines.length > 900) lines.splice(0, lines.length - 900);
@@ -87,6 +170,7 @@ function say(s) {
     outEl.textContent = lines.join("\n");
     outEl.scrollTop = outEl.scrollHeight;
   }
+  persistReport(false);
 }
 
 function verdict(code, detail) {
@@ -98,6 +182,34 @@ function verdict(code, detail) {
     stateEl.textContent = code;
     stateEl.className = code.indexOf("PASS") >= 0 ? "ok" : "bad";
   }
+  persistReport(true);
+}
+
+/*
+    ?report=1 prints the previous run's log and does not build anything. It is
+    the only way to read a run that died, and it costs no memory, so it can be
+    loaded on a console that has just crashed.
+*/
+function showSavedReport() {
+  let saved = null;
+  try {
+    saved = JSON.parse(localStorage.getItem(REPORT_KEY) || "null");
+  } catch (e) {
+    saved = null;
+  }
+  if (!saved || !saved.lines) {
+    say("no saved report -- this browser has not run the probe yet");
+    if (stateEl) {
+      stateEl.textContent = "no report";
+      stateEl.className = "bad";
+    }
+    return;
+  }
+  say("saved report -- build " + saved.build);
+  say("saved " + new Date(saved.at).toISOString() +
+    (saved.final ? "  (run finished)" : "  (run did NOT finish -- this is where it died)"));
+  say("");
+  for (let i = 0; i < saved.lines.length; i++) say(saved.lines[i]);
 }
 
 function hex(n) {
@@ -253,6 +365,18 @@ function relocate(p, base, centerRva, pattern, span) {
 /* ------------------------------------------------------- the run */
 
 async function main() {
+  /* -- ?report=1: read the last run, build nothing ---------------------- */
+
+  /*
+      This has to come before the preflight and before any module work, so it
+      can be loaded on a console that has just crashed and still return the
+      answer. It allocates nothing and imports nothing.
+  */
+  if (params.get("report") === "1") {
+    showSavedReport();
+    return;
+  }
+
   /* -- stage 0: memory preflight --------------------------------------- */
 
   /*
@@ -745,6 +869,7 @@ async function main() {
     "    using " + libkernelBase.toString() + ", " + stubs.size + " stubs verified" +
       (usedTable ? " (rva table: " + usedTable + ")" : ""),
   );
+  saveStubs(stubs);
 
   /*
       The hardware run that produced 0/5 settled something worth writing down:
@@ -769,6 +894,20 @@ async function main() {
   const BAND_START = 0x28000;
   const BAND_LEN = 0x7000;
   let sweptOnce = false;
+
+  /*
+      If an earlier run got a census before it died, say so before spending a
+      sweep to rediscover it. The numbers are not reused -- the bytes are read
+      fresh and verified -- but knowing they were found once means a second run
+      that finds nothing is a real signal rather than a repeat of a guess.
+  */
+  const priorCensus = loadStubs();
+  if (priorCensus) {
+    say(
+      "    previous run saved " + priorCensus.stubs.length + " stubs (build " +
+        priorCensus.build + ") before it stopped",
+    );
+  }
 
   /* what the last run managed before it died, if it died in the sweep */
   try {
@@ -804,6 +943,7 @@ async function main() {
       "    found " + r.found.length + " stubs, total now " + stubs.size +
         (r.stoppedAt !== null ? ", stopped at " + hex(r.stoppedAt) : ""),
     );
+    saveStubs(stubs);
     try {
       localStorage.setItem(
         CHECKPOINT_KEY,
