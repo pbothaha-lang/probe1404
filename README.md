@@ -69,9 +69,13 @@ page cannot ask for it back. What does work, cheapest first:
 3. If it still refuses, the web process outlives the application on this
    firmware and a reboot is the only thing that clears it.
 
-The page itself is now as small as it can be: a `256 KB` preflight that touches
-two bytes, a pooled read buffer, and a sweep that looks in a `0x7000` band before
-it considers the full `0x30000` window. `?preflight=0` skips even the 256 KB.
+The page itself is now as small as it can be, and it measures before it
+allocates. Stage 0 walks a bounded ladder, prints what it found next to what the
+groom costs, and **refuses before touching the primitive** when the two do not
+fit — a refusal names both numbers instead of leaving a heap-layout mystery. On
+the default geometry the groom needs **44.6 MB** (32.0 MB drain, 4.0 MB slab,
+3.1 MB of holes, ~5.5 MB of graph arrays). `?preflight=0` skips the measurement,
+`?force=1` runs anyway.
 
 #### memtest — is it the console or the page?
 
@@ -345,21 +349,31 @@ The probe is what fails, and that is the thing to fix.
 ### Where stage 5 is now
 
 1. **Seed.** Five `read8` calls against the offset table. If every entry
-   verifies, done — no sweep, no risk.
-2. **Sweep the stub band first**, `0x28000..0x2f000` — every 13.52 stub lives in
-   `0x2b430..0x2d840` and the band travels with the firmware. Only if that comes
-   up short does the full `0x30000` window run. Synchronous, no yields,
-   checkpoints as it goes.
-3. **Print the RVAs that resolved**, in paste-ready form, so the next build seeds
-   from a correct table and never sweeps at all.
+   verifies, done — no scan, no risk.
+2. **Step scan.** afterglow's own resolver, ported: walk libkernel in 16-byte
+   steps and read eight bytes at each step. The stub encoding is
+   `48 c7 c0 <nr32> 49 89 ca 0f 05`, so the number is legible in the first eight
+   bytes and nothing else is needed. It allocates nothing — no block buffer, no
+   pooled array — and its bound is `k_scan_stage1`, which is `0x40000` on every
+   firmware in the lineage including 14.02.
+3. **Block sweep.** Only if the stepped walk comes up short. The stepped walk
+   assumes a stub starts on a 16-byte boundary, which holds on every firmware
+   afterglow supports but has never been checked on 14.04. The block sweep steps
+   a byte at a time and cannot be defeated by alignment. It is safe now because
+   `readBlock` keeps one pooled buffer for the whole run; the earlier version
+   allocated 4 KB per chunk and that, not an unmapped page, is what killed the
+   run at offset `0x30000`.
+4. **Print the RVAs that resolved**, in paste-ready form, so the next build seeds
+   from a correct table and never scans at all.
 
 A wrong base still cannot produce a working stub: every RVA lands on different
 bytes and every match fails.
 
-`?census=1` forces the sweep even when seeding resolved everything, for when the
-full syscall list is wanted rather than the five the gate needs.
+`?census=1` runs the block sweep for the full syscall list rather than the five
+the gate needs. `?scan=0x80000` widens it.
 
 `test-scan.mjs` runs offline against a synthetic module image: the buffer pool,
 gadget relocation, the sweep, single-read stub verification, the blank-table
-fallback, stale-RVA refusal, base selection, the seed-then-sweep merge, and the
-stub band. **41 checks.**
+fallback, stale-RVA refusal, base selection, the seed-then-sweep merge, the
+stepped scan's alignment behaviour and its stop at the mapping edge. **48
+checks.**

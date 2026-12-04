@@ -44,12 +44,12 @@
     Bump BUILD here and the script src in probe1404.html together. If the two
     ever disagree, the header shows it.
 */
-import { establishPrimitive } from "./core.js?v=r11";
-import { installWindowP, pairStatus } from "./mem.js?v=r11";
-import { int64 } from "./int64.js?v=r11";
-import { PS4 } from "./ps4_offsets.js?v=r11";
+import { establishPrimitive } from "./core.js?v=r12";
+import { installWindowP, pairStatus } from "./mem.js?v=r12";
+import { int64 } from "./int64.js?v=r12";
+import { PS4 } from "./ps4_offsets.js?v=r12";
 
-const BUILD = "r11";
+const BUILD = "r12";
 
 /* ------------------------------------------------------------------ report */
 
@@ -1039,22 +1039,57 @@ async function main() {
       k_stubs instead of inheriting 13.52's.
 
       So seeding is the cheap path, not the only path. When it comes up short,
-      the sweep runs -- narrowest window first.
+      afterglow's own resolver runs -- and it is afterglow's because it is the
+      one that has actually worked, on every firmware from 11.00 to 14.02.
 
-      The 13.52 stubs all live in 0x2b430..0x2d840. Every firmware in the
-      lineage kept that band roughly in place even while moving the individual
-      RVAs, so 0x28000..0x2f000 is the first place to look: 0x7000 bytes, 28
-      chunks, and it covers the whole neighbourhood of every known stub.
+      afterglow walks libkernel in 16-byte steps and reads eight bytes at each
+      step (afterglow.js, seedStubs). The stub encoding is
+      48 c7 c0 <nr32> 49 89 ca 0f 05, so the number is legible in the first
+      eight bytes and the rest of the instruction is never needed. Its
+      per-firmware bound is k_scan_stage1, and k_scan_stage1 is 0x40000 on
+      every entry in every table in the lineage.
 
-      Only if that band comes up empty does the full 0x30000 window run. Run 2
-      read 0x00000..0x2ffff cleanly and found 298 stubs in it; the chunk at
-      0x30000 is what took the process down, so 0x30000 is a measured boundary
-      rather than a guess.
+      That bound matters, because this page had been treating 0x30000 as a
+      mapping edge. It is not. The run that died at 0x30000 did so with "There
+      is not enough free system memory" -- it was the block sweep's own buffers
+      running the process out of room, and a memory death was read as an
+      unmapped page. afterglow reads past 0x30000 on 14.02 with no buffer at
+      all and survives.
+
+      A stepped read allocates nothing. That is the whole reason it is the
+      right shape here: 16384 reads of eight bytes, no ArrayBuffer, no pooled
+      block, nothing for the GC to keep.
   */
-  const SWEEP_SAFE = 0x30000;
-  const BAND_START = 0x28000;
-  const BAND_LEN = 0x7000;
-  let sweptOnce = false;
+  const SCAN_LIMIT = off.k_scan_stage1 || 0x40000;
+
+  function stepScanStubs(base, limit) {
+    const found = new Map();
+    const need = new Set();
+    for (let k = 0; k < wanted.length; k++) {
+      const num = S[wanted[k]];
+      if (stubs.get(num) === undefined) need.add(num);
+    }
+    if (!need.size) return { found: found, read: 0, stoppedAt: null, why: null };
+
+    let o = 0;
+    for (; o < limit; o += 16) {
+      let q;
+      try {
+        q = p.read8(base.add32(o));
+      } catch (e) {
+        return { found: found, read: o, stoppedAt: o, why: e && e.message };
+      }
+      /* 48 c7 c0 <imm32> 49 -- mov rax, imm32 ; mov r10, rcx */
+      if ((q.low & 0x00ffffff) !== 0xc0c748) continue;
+      if (q.hi >>> 24 !== 0x49) continue;
+      const num = ((q.low >>> 24) | ((q.hi & 0x00ffffff) << 8)) >>> 0;
+      if (!need.has(num)) continue;
+      found.set(num, o);
+      need.delete(num);
+      if (!need.size) break;
+    }
+    return { found: found, read: o, stoppedAt: null, why: null };
+  }
 
   /*
       If an earlier run got a census before it died, say so before spending a
@@ -1089,20 +1124,24 @@ async function main() {
     /* no storage, or a corrupt entry -- not worth failing a run over */
   }
 
-  function runSweep(base, start, len, label) {
+  function runStepScan(base, limit, label) {
     say("");
     say(
-      "    sweep (" + label + "): " + hex(len) + " bytes from " +
-        base.add32(start).toString(),
+      "    step scan (" + label + "): " + hex(limit) + " bytes from " +
+        base.toString() + " in 16-byte steps",
     );
-    const r = sweepStubs(base, start, len);
-    for (let k = 0; k < r.found.length; k++) {
-      if (!stubs.has(r.found[k][0])) stubs.set(r.found[k][0], r.found[k][1]);
-    }
-    sweptOnce = true;
+    const r = stepScanStubs(base, limit);
+    let added = 0;
+    r.found.forEach(function (rva, num) {
+      if (!stubs.has(num)) {
+        stubs.set(num, rva);
+        added++;
+      }
+    });
     say(
-      "    found " + r.found.length + " stubs, total now " + stubs.size +
-        (r.stoppedAt !== null ? ", stopped at " + hex(r.stoppedAt) : ""),
+      "    " + r.found.size + " found, " + added + " new, total now " + stubs.size +
+        (r.stoppedAt !== null ? ", stopped at " + hex(r.stoppedAt) : "") +
+        (r.why ? " (" + r.why + ")" : ""),
     );
     saveStubs(stubs);
     try {
@@ -1117,10 +1156,39 @@ async function main() {
   }
 
   if (stubs.size < wanted.length) {
-    runSweep(libkernelBase, BAND_START, BAND_LEN, "stub band");
-    /* the band missed -- widen to everything this console has read cleanly */
+    /*
+        One pass for everything still missing, not one pass per number, and
+        the same bound afterglow uses. If the stubs are not inside 0x40000 of
+        libkernel then they are not libkernel stubs, and a wider walk would
+        only be a slower way to reach an unmapped page.
+    */
+    runStepScan(libkernelBase, SCAN_LIMIT, "afterglow bound");
+
+    /*
+        The stepped walk assumes what afterglow assumes: that a stub starts on
+        a 16-byte boundary. That has held on every firmware afterglow supports,
+        but it has never been checked on 14.04, and a missed stub here is a
+        syscall the gate cannot prove. So when the walk comes up short the
+        block sweep runs over the same window -- it steps a byte at a time and
+        cannot be defeated by alignment.
+
+        The block sweep is safe now for a reason that was not true when it last
+        killed a process: readBlock keeps one pooled buffer for the whole run
+        instead of allocating 4 KB per chunk. 64 chunks of 4 KB reuse a single
+        ArrayBuffer, so the sweep costs no more memory than the stepped walk.
+    */
     if (stubs.size < wanted.length) {
-      runSweep(libkernelBase, 0, SWEEP_SAFE, "full window");
+      say("");
+      say("    step scan short -- block sweep over the same window");
+      const r = sweepStubs(libkernelBase, 0, SCAN_LIMIT);
+      for (let k = 0; k < r.found.length; k++) {
+        if (!stubs.has(r.found[k][0])) stubs.set(r.found[k][0], r.found[k][1]);
+      }
+      say(
+        "    " + r.found.length + " in the block sweep, total now " + stubs.size +
+          (r.stoppedAt !== null ? ", stopped at " + hex(r.stoppedAt) : ""),
+      );
+      saveStubs(stubs);
     }
   }
 
@@ -1169,15 +1237,31 @@ async function main() {
       only useful when the full syscall list is wanted rather than the five the
       gate needs.
   */
-  if (params.get("census") === "1" && !sweptOnce) {
+  if (params.get("census") === "1") {
+    /*
+        The census keeps the block sweep. It is a diagnostic, not the gate
+        path: it wants every syscall number libkernel exposes, which means
+        reading far more than the 0x40000 the stepped walk bounds itself to,
+        and 4 KB blocks are an order of magnitude fewer calls than 16-byte
+        steps. The memory that makes the block sweep a bad idea on the gate
+        path is affordable when it is the only thing running.
+    */
     const scanLen = (function () {
       const q = parseInt(params.get("scan") || "", 16);
       if (q > 0 && q <= 0x100000) return q;
-      return SWEEP_SAFE;
+      return 0x30000;
     })();
     say("");
-    say("    census requested -- sweeping the full list");
-    runSweep(libkernelBase, 0, scanLen, "census");
+    say("    census requested -- block sweep, " + hex(scanLen) + " bytes");
+    const r = sweepStubs(libkernelBase, 0, scanLen);
+    for (let k = 0; k < r.found.length; k++) {
+      if (!stubs.has(r.found[k][0])) stubs.set(r.found[k][0], r.found[k][1]);
+    }
+    say(
+      "    " + r.found.length + " stubs in the census, total now " + stubs.size +
+        (r.stoppedAt !== null ? ", stopped at " + hex(r.stoppedAt) : ""),
+    );
+    saveStubs(stubs);
   }
 
   /* -- stage 6: prove the gate ----------------------------------------- */

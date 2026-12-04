@@ -219,9 +219,43 @@ function sweepStubs(p, base, start, len) {
 }
 
 /*
-    stubMatches, as it now exists in probe1404.js. This is the function that
-    replaced the sweep: one read8, an exact encoding check, and a refusal to
-    accept anything that does not decode to the syscall number asked for.
+    stepScanStubs, as it now exists in probe1404.js: afterglow's own resolver.
+    It walks the module in 16-byte steps and reads eight bytes at each step, so
+    it allocates nothing and the syscall number is legible without the tail of
+    the instruction. The seed map is passed in because the probe's copy closes
+    over the live one.
+*/
+function stepScanStubs(p, base, limit, wanted, seeded) {
+  const found = new Map();
+  const need = new Set();
+  for (const [name, num] of wanted) {
+    if (!seeded.has(num)) need.add(num);
+  }
+  if (!need.size) return { found: found, read: 0, stoppedAt: null, why: null };
+
+  let o = 0;
+  for (; o < limit; o += 16) {
+    let q;
+    try {
+      q = p.read8(base.add32(o));
+    } catch (e) {
+      return { found: found, read: o, stoppedAt: o, why: e && e.message };
+    }
+    if ((q.low & 0x00ffffff) !== 0xc0c748) continue;
+    if (q.hi >>> 24 !== 0x49) continue;
+    const num = ((q.low >>> 24) | ((q.hi & 0x00ffffff) << 8)) >>> 0;
+    if (!need.has(num)) continue;
+    found.set(num, o);
+    need.delete(num);
+    if (!need.size) break;
+  }
+  return { found: found, read: o, stoppedAt: null, why: null };
+}
+
+/*
+    stubMatches, as it now exists in probe1404.js: one read8, an exact encoding
+    check, and a refusal to accept anything that does not decode to the syscall
+    number asked for.
 */
 function stubMatches(p, base, rva, num) {
   let v;
@@ -465,6 +499,64 @@ console.log("seed then sweep");
   for (const [num, rva] of swept.found) if (!keep.has(num)) keep.set(num, rva);
   check("merge preserves verified entries", keep.size === good.stubs.size,
     "grew by " + (keep.size - good.stubs.size));
+}
+
+console.log("stepScanStubs");
+{
+  const wanted = Array.from(planted, ([off, num]) => ["s" + num, num]);
+  const aligned = Array.from(planted).filter(([off]) => off % 16 === 0);
+
+  aims = 0;
+  allocs = 0;
+  const stepped = stepScanStubs(p, base, MODULE_LEN, wanted, new Map());
+  check(
+    "finds every 16-byte-aligned stub",
+    aligned.every(([off, num]) => stepped.found.get(num) === off),
+    "found " + stepped.found.size + " of " + aligned.length,
+  );
+  check(
+    "does not invent the unaligned ones",
+    stepped.found.size === aligned.length,
+    "found " + stepped.found.size + ", aligned " + aligned.length,
+  );
+  check(
+    "one aim per step, no block buffer",
+    aims === stepped.read / 16 && allocs === 0,
+    "aims=" + aims + " steps=" + stepped.read / 16 + " allocs=" + allocs,
+  );
+
+  /*
+      The fixture plants three stubs on unaligned offsets on purpose. The
+      stepped walk cannot see them, which is exactly why the probe keeps the
+      block sweep behind it -- a missed stub is a syscall the gate cannot
+      prove, and 14.04 has never been checked for alignment.
+  */
+  const merged = new Map(stepped.found);
+  for (const [num, rva] of sweepStubs(p, base, 0, MODULE_LEN).found) {
+    if (!merged.has(num)) merged.set(num, rva);
+  }
+  check(
+    "block sweep recovers the unaligned stubs",
+    merged.size === planted.size,
+    "merged " + merged.size + " of " + planted.size,
+  );
+
+  /* walking past the mapping must stop, not throw out of the scan */
+  const past = stepScanStubs(p, base, MODULE_LEN + 0x1000, [["exit", 1]], new Map());
+  check(
+    "stops at the mapping edge instead of throwing",
+    past.stoppedAt !== null && typeof past.why === "string",
+    "stoppedAt=" + past.stoppedAt,
+  );
+
+  /* a stub already seeded must not be read for again */
+  aims = 0;
+  const none = stepScanStubs(p, base, MODULE_LEN, [["getpid", 20]], new Map([[20, 0x10]]));
+  check(
+    "nothing missing, nothing read",
+    none.read === 0 && aims === 0,
+    "read=" + none.read + " aims=" + aims,
+  );
 }
 
 console.log("base selection");
