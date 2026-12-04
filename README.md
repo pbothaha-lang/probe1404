@@ -43,7 +43,23 @@ A failure costs a page reload. Nothing is left armed.
 | `PROBE-PASS` | primitive landed, gadgets verified, syscalls return | 14.04 is a table port, not a rewrite |
 | `PROBE-WEBKIT-MOVED` | primitive landed, gadgets are elsewhere or one is unaccounted for | the page prints the corrected RVAs — paste them into `PS4["14.04"]` |
 | `PROBE-SYSCALL-FAIL` | gadgets verified, but no syscall returned | libkernel's base moved; the page prints each table/base pair with its verified count |
-| `PROBE-PRIMITIVE-FAIL` | the WebKit bug itself was patched | a new userland bug is needed before any kernel work |
+| `PROBE-NO-MEMORY` | the web process could not spare 8 MB, so nothing was attempted | close the browser application, reopen it, run once |
+| `PROBE-PRIMITIVE-FAIL` | the primitive did not land | restart the browser once first — a full web process looks identical to a patched bug |
+
+### If it says `PROBE-NO-MEMORY`
+
+The PS4 browser runs **one web process** for every page it has shown, and it is
+not recycled on navigation. Each run of this page builds a primitive — socket
+spray, groom, forged cell — and never tears it down, because a read primitive
+cannot safely tear itself down. After a handful of runs the process is full.
+
+What that looks like is *"There is not enough free system memory"*, followed by
+every placement attempt throwing. Retrying in that state makes it worse: each
+attempt allocates more than the last.
+
+The fix is a fresh process. Hold **PS**, choose **Close Application**, reopen the
+browser, and load this page once. The preflight exists so the page says this
+instead of burning eight attempts to prove it.
 
 When a gadget has moved, the page searches ±32 KiB for the exact byte pattern
 and reports the new offset:
@@ -77,6 +93,7 @@ Or use GitHub Pages — push the folder and open the published URL on the consol
 | Param | Effect |
 |---|---|
 | `?verbose=1` | do not truncate log lines |
+| `?attempts=N` | primitive placement attempts, default 8 |
 | `?census=1` | sweep for the full syscall list even when seeding already resolved everything |
 | `?scan=<hex>` | with `?census=1`, override the sweep window (default `0x30000`) |
 
@@ -228,6 +245,30 @@ inheriting 13.52's.
 So seeding is the cheap path, not the only path. When it comes up short, stage 5
 now sweeps automatically — over `0x30000`, a window this console has already
 read end to end, not the inherited `0x40000` that killed two earlier runs.
+
+### Run 5
+
+```
+build    r5
+[1] building the primitive (this is the slow, loud part)
+    AUTO-RETRY-SCHEDULED [1]  reason=placement-throw-next-attempt=2
+    ... through attempt 8 ...
+    establishPrimitive threw: core: gave up after 8 attempts (attempt-ceiling)
+PROBE-PRIMITIVE-FAIL
+```
+
+Preceded by *"There is not enough free system memory."* on a blank blue screen.
+
+This is not the firmware. The web process was already full from four earlier
+runs, so every placement attempt threw — and each attempt allocates more than
+the last, which is why eight of them changed nothing.
+
+The page now checks for headroom before starting and reports
+`PROBE-NO-MEMORY` instead of spending eight attempts to discover the same thing.
+See *If it says `PROBE-NO-MEMORY`* above.
+
+The run did prove one thing: build stamping works. `build r5` and the footer
+both said `r5`, so the page was not stale — it was genuinely out of memory.
 
 ### Where stage 5 is now
 

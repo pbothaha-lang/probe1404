@@ -10,7 +10,7 @@
     Afterglow needs is still present, and closes each descriptor immediately --
     the bug needs two descriptors on one unit, and this page never makes two.
 
-    Four outcomes:
+    Five outcomes:
 
       PROBE-PASS           primitive landed, gadgets verified, the syscall gate
                            returns real values. 14.04 is a three-table port.
@@ -21,8 +21,12 @@
       PROBE-SYSCALL-FAIL   primitive landed and every gadget verified, but no
                            syscall returned. libkernel's base or stub layout
                            moved; the report prints both candidate bases.
-      PROBE-PRIMITIVE-FAIL the primitive did not land at all. The WebKit bug
-                           itself was patched; the job is a new userland bug.
+      PROBE-NO-MEMORY      the web process could not spare 8 MB, so nothing was
+                           attempted. Close the browser application and reopen
+                           it -- earlier runs are still holding memory.
+      PROBE-PRIMITIVE-FAIL the primitive did not land. Either the WebKit bug
+                           was patched, or the web process is full: restart the
+                           browser once before drawing that conclusion.
 
     After the gate works, the page enumerates every syscall stub physically
     present in libkernel. That list is the kernel attack surface available from
@@ -40,12 +44,12 @@
     Bump BUILD here and the script src in probe1404.html together. If the two
     ever disagree, the header shows it.
 */
-import { establishPrimitive } from "./core.js?v=r5";
-import { installWindowP, pairStatus } from "./mem.js?v=r5";
-import { int64 } from "./int64.js?v=r5";
-import { PS4 } from "./ps4_offsets.js?v=r5";
+import { establishPrimitive } from "./core.js?v=r6";
+import { installWindowP, pairStatus } from "./mem.js?v=r6";
+import { int64 } from "./int64.js?v=r6";
+import { PS4 } from "./ps4_offsets.js?v=r6";
 
-const BUILD = "r5";
+const BUILD = "r6";
 
 /* ------------------------------------------------------------------ report */
 
@@ -249,13 +253,68 @@ function relocate(p, base, centerRva, pattern, span) {
 /* ------------------------------------------------------- the run */
 
 async function main() {
+  /* -- stage 0: memory preflight --------------------------------------- */
+
+  /*
+      The PS4 browser runs one web process for every page it has shown, and
+      that process is not recycled on navigation. Each run of this page builds
+      a primitive -- socket spray, groom, forged cell -- and never tears it
+      down, because tearing it down is not something a read primitive can do
+      safely. After a few runs the process is full, and what that looks like is
+      "There is not enough free system memory" followed by every placement
+      attempt throwing.
+
+      Retrying in that state is worse than useless: each attempt allocates more
+      than the last. So check for headroom first and refuse to start, because
+      the only fix is a fresh web process.
+
+      8 MB is far less than the primitive needs. If this cannot be allocated,
+      nothing downstream can.
+  */
+  say("[0] memory preflight");
+  const PREFLIGHT_BYTES = 8 << 20;
+  let headroom = false;
+  let preflightBuf = null;
+  try {
+    preflightBuf = new ArrayBuffer(PREFLIGHT_BYTES);
+    const touch = new Uint8Array(preflightBuf);
+    for (let i = 0; i < touch.length; i += 0x1000) touch[i] = 1;
+    headroom = true;
+  } catch (e) {
+    headroom = false;
+  }
+  preflightBuf = null;
+
+  if (!headroom) {
+    say("    REFUSED -- 8 MB could not be allocated");
+    say("");
+    say("    The web process is out of room. The primitive needs tens of");
+    say("    megabytes to place its objects, and each failed attempt allocates");
+    say("    more than the last, so retrying here makes it worse.");
+    say("");
+    say("    Close the browser application completely (hold PS, choose");
+    say("    Close Application), reopen it, and load this page once. The");
+    say("    process is shared and survives navigation, so earlier runs are");
+    say("    still holding memory.");
+    verdict("PROBE-NO-MEMORY", "web process starved -- restart the browser");
+    return;
+  }
+  say("    OK -- " + (PREFLIGHT_BYTES / (1 << 20)) + " MB allocatable");
+
   /* -- stage 1: the primitive ------------------------------------------ */
 
+  const ATTEMPTS = (function () {
+    const q = parseInt(params.get("attempts") || "", 10);
+    if (q > 0 && q <= 32) return q;
+    return 8;
+  })();
+
+  say("");
   say("[1] building the primitive (this is the slow, loud part)");
   let carrier;
   try {
     carrier = await establishPrimitive({
-      maxAttempts: 8,
+      maxAttempts: ATTEMPTS,
       onEvent: function (t, d, a) {
         if (/FAIL|ERROR|THREW|RETRY|ABORT|PASS|OK/i.test(t)) {
           say("    " + t + (a != null ? " [" + a + "]" : "") + (d ? "  " + d : ""));
@@ -264,7 +323,12 @@ async function main() {
     });
   } catch (e) {
     say("    establishPrimitive threw: " + (e && e.message ? e.message : e));
-    verdict("PROBE-PRIMITIVE-FAIL", "the WebKit bug itself did not land");
+    say("");
+    say("    Every attempt failed. On a console that has already run this page");
+    say("    a few times that is usually a full web process, not a patched bug:");
+    say("    close the browser application completely, reopen it, and try once");
+    say("    more before concluding anything about this firmware.");
+    verdict("PROBE-PRIMITIVE-FAIL", "the primitive did not land in " + ATTEMPTS + " attempts");
     return;
   }
 
