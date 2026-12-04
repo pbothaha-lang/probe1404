@@ -166,11 +166,21 @@ function relocate(p, base, centerRva, pattern, span) {
   return { hits: hits, why: null };
 }
 
-function scanStubs(p, base, len) {
+let yields = 0;
+function yieldToBrowser() {
+  yields++;
+  return Promise.resolve();
+}
+
+async function scanStubs(p, base, len) {
   const found = new Map();
   const CHUNK = 0x1000;
+  const REPORT_EVERY = 16; /* 0x10000 bytes */
   for (let o = 0; o < len; o += CHUNK) {
     const n = Math.min(CHUNK, len - o);
+    if (o !== 0 && o % (CHUNK * REPORT_EVERY) === 0) {
+      await yieldToBrowser();
+    }
     let buf;
     try {
       buf = readBlock(p, base.add32(o), n);
@@ -236,7 +246,8 @@ console.log("relocate");
 console.log("scanStubs");
 {
   aims = 0;
-  const r = scanStubs(p, base, MODULE_LEN);
+  yields = 0;
+  const r = await scanStubs(p, base, MODULE_LEN);
   check("stoppedAt is null", r.stoppedAt === null, String(r.why));
   check(
     "found exactly the planted syscalls",
@@ -261,14 +272,19 @@ console.log("scanStubs");
     aims <= MODULE_LEN / WINDOW + MODULE_LEN / 0x1000 + 8,
     "aims=" + aims,
   );
+  check(
+    "yields often enough to keep the page painting",
+    yields === MODULE_LEN / 0x10000 - 1,
+    "yields=" + yields,
+  );
 }
 
 console.log("base selection");
 {
   /* the raw base is 0x3d80 too low -- exactly the realignment seen on 14.04 */
   const rawBase = base.sub32(0x3d80);
-  const rawScan = scanStubs(p, rawBase, MODULE_LEN);
-  const realigned = scanStubs(p, base, MODULE_LEN);
+  const rawScan = await scanStubs(p, rawBase, MODULE_LEN);
+  const realigned = await scanStubs(p, base, MODULE_LEN);
 
   check("wrong base finds nothing or less", rawScan.found.size < realigned.found.size,
     "raw=" + rawScan.found.size + " realigned=" + realigned.found.size);
@@ -277,12 +293,12 @@ console.log("base selection");
   let best = new Map();
   let used = null;
   for (const [label, b] of candidates) {
-    const r = scanStubs(p, b, MODULE_LEN);
+    const r = await scanStubs(p, b, MODULE_LEN);
     if (r.found.size > best.size) {
       best = r.found;
       used = label;
     }
-    if (best.size > 64) break;
+    if (best.size >= 8) break;
   }
   check("picks the realigned base", used === "realigned", "picked " + used);
   check("recovers all stubs", best.size === planted.size);

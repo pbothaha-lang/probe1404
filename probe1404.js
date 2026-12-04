@@ -66,6 +66,19 @@ function hex(n) {
   return "0x" + (n >>> 0).toString(16);
 }
 
+/*
+    The stub scan is a synchronous loop over a lot of memory. Updating the
+    report element is not enough to see progress -- the browser cannot paint
+    while a script is running, so a long scan looks exactly like a hang, and a
+    console browser may decide the page is dead and kill it. Yielding a
+    macrotask lets it paint and keeps the watchdog quiet.
+*/
+function yieldToBrowser() {
+  return new Promise(function (resolve) {
+    setTimeout(resolve, 0);
+  });
+}
+
 /* ------------------------------------------------------- the 14.04 alias */
 
 /*
@@ -492,7 +505,7 @@ async function main() {
       So scan the realigned base first, then the raw one, and keep whichever
       actually carries stubs. The base is then proven rather than assumed.
   */
-  function scanStubs(base, len) {
+  async function scanStubs(base, len) {
     const found = new Map();
     const CHUNK = 0x1000;
     const REPORT_EVERY = 16; /* 0x10000 bytes */
@@ -500,6 +513,7 @@ async function main() {
       const n = Math.min(CHUNK, len - o);
       if (o !== 0 && o % (CHUNK * REPORT_EVERY) === 0) {
         say("    ... " + hex(o) + " / " + hex(len) + ", " + found.size + " stubs");
+        await yieldToBrowser();
       }
       let buf;
       try {
@@ -528,7 +542,7 @@ async function main() {
   for (let i = 0; i < candidates.length; i++) {
     const label = candidates[i][0];
     const base = candidates[i][1];
-    const r = scanStubs(base, scanLen);
+    const r = await scanStubs(base, scanLen);
     say(
       "    " + label + " base " + base.toString() + " -> " +
         r.found.size + " stubs" +
