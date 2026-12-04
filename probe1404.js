@@ -44,12 +44,12 @@
     Bump BUILD here and the script src in probe1404.html together. If the two
     ever disagree, the header shows it.
 */
-import { establishPrimitive } from "./core.js?v=r6";
-import { installWindowP, pairStatus } from "./mem.js?v=r6";
-import { int64 } from "./int64.js?v=r6";
-import { PS4 } from "./ps4_offsets.js?v=r6";
+import { establishPrimitive } from "./core.js?v=r7";
+import { installWindowP, pairStatus } from "./mem.js?v=r7";
+import { int64 } from "./int64.js?v=r7";
+import { PS4 } from "./ps4_offsets.js?v=r7";
 
-const BUILD = "r6";
+const BUILD = "r7";
 
 /* ------------------------------------------------------------------ report */
 
@@ -265,41 +265,51 @@ async function main() {
       attempt throwing.
 
       Retrying in that state is worse than useless: each attempt allocates more
-      than the last. So check for headroom first and refuse to start, because
-      the only fix is a fresh web process.
+      than the last. So check for headroom first.
 
-      8 MB is far less than the primitive needs. If this cannot be allocated,
-      nothing downstream can.
+      The probe is deliberately small. An earlier version asked for 8 MB and
+      that request was itself enough to bring up the system dialog on a process
+      with nothing left -- a diagnostic that causes the fault it is looking for
+      is worse than no diagnostic. 1 MB is under anything the primitive needs
+      and well under the threshold that trips the dialog.
+
+      ?preflight=0 skips the check entirely, for a console that is already
+      known to be tight.
   */
-  say("[0] memory preflight");
-  const PREFLIGHT_BYTES = 8 << 20;
-  let headroom = false;
-  let preflightBuf = null;
-  try {
-    preflightBuf = new ArrayBuffer(PREFLIGHT_BYTES);
-    const touch = new Uint8Array(preflightBuf);
-    for (let i = 0; i < touch.length; i += 0x1000) touch[i] = 1;
-    headroom = true;
-  } catch (e) {
-    headroom = false;
-  }
-  preflightBuf = null;
+  const PREFLIGHT_MB = 1;
+  const PREFLIGHT_BYTES = PREFLIGHT_MB << 20;
+  let headroom = true;
+  if (params.get("preflight") !== "0") {
+    say("[0] memory preflight");
+    let preflightBuf = null;
+    try {
+      preflightBuf = new ArrayBuffer(PREFLIGHT_BYTES);
+      const touch = new Uint8Array(preflightBuf);
+      touch[0] = 1;
+      touch[touch.length - 1] = 1;
+      headroom = true;
+    } catch (e) {
+      headroom = false;
+    }
+    preflightBuf = null;
 
-  if (!headroom) {
-    say("    REFUSED -- 8 MB could not be allocated");
-    say("");
-    say("    The web process is out of room. The primitive needs tens of");
-    say("    megabytes to place its objects, and each failed attempt allocates");
-    say("    more than the last, so retrying here makes it worse.");
-    say("");
-    say("    Close the browser application completely (hold PS, choose");
-    say("    Close Application), reopen it, and load this page once. The");
-    say("    process is shared and survives navigation, so earlier runs are");
-    say("    still holding memory.");
-    verdict("PROBE-NO-MEMORY", "web process starved -- restart the browser");
-    return;
+    if (!headroom) {
+      say("    REFUSED -- " + PREFLIGHT_MB + " MB could not be allocated");
+      say("");
+      say("    The web process is out of room. The primitive needs tens of");
+      say("    megabytes to place its objects, and each failed attempt allocates");
+      say("    more than the last, so retrying here makes it worse.");
+      say("");
+      say("    Closing the browser is not always enough. Reboot the console:");
+      say("    the web process outlives the application on some firmware, and");
+      say("    the browser is not the only thing holding memory.");
+      verdict("PROBE-NO-MEMORY", "web process starved -- reboot the console");
+      return;
+    }
+    say("    OK -- " + PREFLIGHT_MB + " MB allocatable");
+  } else {
+    say("[0] memory preflight skipped (?preflight=0)");
   }
-  say("    OK -- " + (PREFLIGHT_BYTES / (1 << 20)) + " MB allocatable");
 
   /* -- stage 1: the primitive ------------------------------------------ */
 

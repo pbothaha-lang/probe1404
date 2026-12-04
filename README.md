@@ -46,20 +46,30 @@ A failure costs a page reload. Nothing is left armed.
 | `PROBE-NO-MEMORY` | the web process could not spare 8 MB, so nothing was attempted | close the browser application, reopen it, run once |
 | `PROBE-PRIMITIVE-FAIL` | the primitive did not land | restart the browser once first — a full web process looks identical to a patched bug |
 
-### If it says `PROBE-NO-MEMORY`
+### If it says `PROBE-NO-MEMORY`, or the console shows the memory dialog
+
+*"There is not enough free system memory"* on a blank page is the console
+refusing to give the browser memory — it is not this page failing, because the
+page has not run yet.
 
 The PS4 browser runs **one web process** for every page it has shown, and it is
 not recycled on navigation. Each run of this page builds a primitive — socket
-spray, groom, forged cell — and never tears it down, because a read primitive
-cannot safely tear itself down. After a handful of runs the process is full.
+spray, a 0x50001-slot groom, a forged cell — and never tears it down, because a
+read primitive cannot safely tear itself down. After a few runs the process is
+full.
 
-What that looks like is *"There is not enough free system memory"*, followed by
-every placement attempt throwing. Retrying in that state makes it worse: each
-attempt allocates more than the last.
+Retrying in that state makes it worse: every attempt allocates more than the
+last.
 
-The fix is a fresh process. Hold **PS**, choose **Close Application**, reopen the
-browser, and load this page once. The preflight exists so the page says this
-instead of burning eight attempts to prove it.
+**Reboot the console.** Closing the browser application is not always enough —
+the web process outlives the application on some firmware, and the browser is
+not the only thing holding memory. Then load this page **once**.
+
+The page checks for headroom before starting (`1 MB`), so it reports
+`PROBE-NO-MEMORY` rather than spending eight attempts to discover the same thing.
+The probe is deliberately small: an earlier version asked for 8 MB, and that
+request was itself enough to bring up the dialog on a process with nothing left.
+`?preflight=0` skips the check entirely.
 
 When a gadget has moved, the page searches ±32 KiB for the exact byte pattern
 and reports the new offset:
@@ -94,6 +104,7 @@ Or use GitHub Pages — push the folder and open the published URL on the consol
 |---|---|
 | `?verbose=1` | do not truncate log lines |
 | `?attempts=N` | primitive placement attempts, default 8 |
+| `?preflight=0` | skip the memory check before stage 1 |
 | `?census=1` | sweep for the full syscall list even when seeding already resolved everything |
 | `?scan=<hex>` | with `?census=1`, override the sweep window (default `0x30000`) |
 
