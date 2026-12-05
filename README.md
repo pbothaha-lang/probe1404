@@ -176,6 +176,28 @@ and asks for another.
 Which is why `?attempts=` is meaningful again. One attempt is still the default;
 four is now worth a run, because a miss no longer poisons the retry decision.
 
+##### What a miss reports now
+
+`COMPOSITION-LENGTH-MISS` used to carry `rw=false-holder=false-…-hex=0000…` and
+nothing else, which said the length was wrong without ever saying *what* it was.
+r18 adds the three fields that matter:
+
+```
+COMPOSITION-LENGTH-MISS [1]  rw=false-…-retry-safe=true-identity=0
+    -len=0x10000-want=0x50001-refs=true-slot0=object-slot1=object-hex=0000…
+```
+
+* `len=0x10000` → the stored graph came straight back. Nothing reclaimed the
+  buffer at all; the drain and slab sizes are the lever.
+* `len=0` → the read landed on zeroed memory. The buffer was freed and nothing
+  was placed in it yet — the predecessor is landing one allocation late.
+* `refs=true` → it is the real graph, not a fabrication. The clone preserved
+  reference identity, so the read path is intact and only the placement missed.
+* anything else → the read landed on *something*, just not the predecessor.
+
+The probe parses those numbers out of the event and prints them as a three-line
+block, so the next run says which of those four it is without a second load.
+
 Every branch prints the shape it actually got back — class, length, reference
 identity, sentinel, and the type of the filler's first slot — so a mismatch is
 never a bare `FAILED` with no numbers.

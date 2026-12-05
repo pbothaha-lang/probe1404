@@ -44,12 +44,12 @@
     Bump BUILD here and the script src in probe1404.html together. If the two
     ever disagree, the header shows it.
 */
-import { establishPrimitive } from "./core.js?v=r17";
-import { installWindowP, pairStatus } from "./mem.js?v=r17";
-import { int64 } from "./int64.js?v=r17";
-import { PS4 } from "./ps4_offsets.js?v=r17";
+import { establishPrimitive } from "./core.js?v=r18";
+import { installWindowP, pairStatus } from "./mem.js?v=r18";
+import { int64 } from "./int64.js?v=r18";
+import { PS4 } from "./ps4_offsets.js?v=r18";
 
-const BUILD = "r17";
+const BUILD = "r18";
 
 /* ------------------------------------------------------------------ report */
 
@@ -830,6 +830,7 @@ async function main() {
   say("[1] building the primitive (this is the slow, loud part)");
   let carrier;
   let lastThrow = null;
+  let lastCompositionMiss = null;
   try {
     carrier = await establishPrimitive({
       maxAttempts: ATTEMPTS,
@@ -842,6 +843,8 @@ async function main() {
             or a placement is kept now, and ?verbose=1 keeps everything.
         */
         if (/PLACEMENT-MISS|LOAD-THREW/i.test(t) && d) lastThrow = d;
+        if (/COMPOSITION-LENGTH-MISS|ZERO-HEADER-MISS/i.test(t) && d)
+          lastCompositionMiss = d;
         const keep =
           params.get("verbose") === "1" ||
           /FAIL|ERROR|THREW|RETRY|ABORT|PASS|OK|MISS|MOVE|GIVE-UP|BARRIER|PLACEMENT|COMPOS/i.test(t);
@@ -853,7 +856,48 @@ async function main() {
   } catch (e) {
     say("    establishPrimitive threw: " + (e && e.message ? e.message : e));
     say("");
-    if (lastThrow && /deserialize/i.test(lastThrow)) {
+    if (lastCompositionMiss) {
+      /*
+          history.state came back, the length was wrong, and the loop said the
+          retry was safe -- it just had no attempt left to spend. That is a
+          different animal from a throw, and the detail line carries the three
+          numbers that say how far off the placement was.
+      */
+      const m = /-len=0x([0-9a-f]+)-want=0x([0-9a-f]+)-refs=(\w+)-slot0=(\w+)/i.exec(
+        lastCompositionMiss,
+      );
+      say("    The groom missed, and it said so cleanly: history.state returned");
+      say("    a real array, the length was not the one a landed groom produces,");
+      say("    and retry-safe was true. No exception, no dead process.");
+      if (m) {
+        const got = parseInt(m[1], 16) >>> 0;
+        const want = parseInt(m[2], 16) >>> 0;
+        say("");
+        say("      got   0x" + got.toString(16) + "  (" + got + ")");
+        say("      want  0x" + want.toString(16) + "  (" + want + ")");
+        say("      refs  " + m[3] + "   slot0 " + m[4]);
+        if (got === 0x10000) {
+          say("");
+          say("    got 0x10000 is the graph that was stored, handed straight back.");
+          say("    Nothing reclaimed the buffer at all -- the groom never got near");
+          say("    it. That is the drain and slab sizes, not the graph.");
+        } else if (got === 0) {
+          say("");
+          say("    A length of zero means the read landed on zeroed memory: the");
+          say("    buffer was freed and nothing had been placed in it yet. The");
+          say("    predecessor is landing one allocation too late.");
+        } else {
+          say("");
+          say("    A length that is neither the stored graph nor zero means the");
+          say("    read landed on something -- just not the predecessor. The");
+          say("    placement is close.");
+        }
+      }
+      say("");
+      say("    ?attempts=4 spends four tries in this same load. Each one rebuilds");
+      say("    the full groom, so the process carries the garbage from all four;");
+      say("    it is worth one run and not a habit.");
+    } else if (lastThrow && /deserialize/i.test(lastThrow)) {
       /*
           The exception text this build was written to surface, and it names
           something narrower than a heap miss: history.state threw before the

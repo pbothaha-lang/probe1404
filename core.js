@@ -339,6 +339,15 @@ let identityResult = 0;
 
 let compositionState = 0;
 let compositionLength = 0;
+/*
+    What history.state actually handed back when the length was wrong. On a
+    landed groom it decodes to EXPECTED_LENGTH and none of this is reached. On a
+    miss it is the only evidence there is, and without it a miss and a
+    deserialiser difference look identical in the log.
+*/
+let compositionRefs = false;
+let compositionSlot0 = "unset";
+let compositionSlot1 = "unset";
 let compositionError = null;
 
 let liveCandidate = null;
@@ -720,6 +729,9 @@ function resetAttemptState() {
   identityBytes.fill(0);
   compositionState = 0;
   compositionLength = 0;
+  compositionRefs = false;
+  compositionSlot0 = "unset";
+  compositionSlot1 = "unset";
   compositionError = null;
   liveCandidate = null;
   resetProfile();
@@ -954,6 +966,24 @@ function loadHistoryCritical() {
   try {
     result = history.state;
     compositionLength = result.length;
+    /*
+        Captured before anything is nulled. These three fields are the whole
+        difference between "the groom missed" and "the deserialiser is broken",
+        and a miss used to report neither.
+    */
+    try {
+      compositionRefs = result[1] === result[DUPLICATE_INDEX];
+      compositionSlot0 =
+        result[0] === null || result[0] === undefined
+          ? "empty"
+          : typeof result[0];
+      compositionSlot1 =
+        result[1] === null || result[1] === undefined
+          ? "empty"
+          : typeof result[1];
+    } catch (e) {
+      compositionSlot0 = "threw";
+    }
 
     if (compositionLength !== EXPECTED_LENGTH) {
       result[DUPLICATE_INDEX] = undefined;
@@ -1519,6 +1549,10 @@ function reportComposition() {
         `-native-executable=${nativeExecutableHeaderOK}` +
         `-repeat=${pointersRepeated}-retry-safe=${retrySafe}` +
         `-identity=${identityResult}` +
+        `-len=0x${(compositionLength >>> 0).toString(16)}` +
+        `-want=0x${EXPECTED_LENGTH.toString(16)}` +
+        `-refs=${compositionRefs}` +
+        `-slot0=${compositionSlot0}-slot1=${compositionSlot1}` +
         `-hex=${dumpHex(rwHeader, CELL_BYTES)}`,
     );
     if (!retrySafe) failed();
