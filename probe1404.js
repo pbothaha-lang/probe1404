@@ -44,12 +44,12 @@
     Bump BUILD here and the script src in probe1404.html together. If the two
     ever disagree, the header shows it.
 */
-import { establishPrimitive } from "./core.js?v=r14";
-import { installWindowP, pairStatus } from "./mem.js?v=r14";
-import { int64 } from "./int64.js?v=r14";
-import { PS4 } from "./ps4_offsets.js?v=r14";
+import { establishPrimitive } from "./core.js?v=r15";
+import { installWindowP, pairStatus } from "./mem.js?v=r15";
+import { int64 } from "./int64.js?v=r15";
+import { PS4 } from "./ps4_offsets.js?v=r15";
 
-const BUILD = "r14";
+const BUILD = "r15";
 
 /* ------------------------------------------------------------------ report */
 
@@ -580,15 +580,57 @@ async function main() {
         "    exact graph  len=" + r.len + "  refs=" + r.refs +
           "  ctrl=" + r.ctrl + "  OK",
       );
+      say("    serialiser is fine on this firmware -- a probe miss is placement");
     } else {
       say("    exact graph  FAILED  " + r.why);
+
+      /*
+          One run has to answer both questions, because a second page load is
+          not on the table: whether the serialiser works at all, and if it does
+          not, at what size it starts working. So a failure walks the filler
+          count down and stops at the first size that round-trips. The first OK
+          in this ladder is the ceiling the graph has to fit under.
+      */
+      const LADDER = [0xffff, 0x7fff, 0x3fff, 0xfff, 0x3ff, 0xff];
+      let firstOK = -1;
+      for (const n of LADDER) {
+        const t = histRoundTrip(n);
+        if (t.ok) {
+          say(
+            "    filler=0x" + n.toString(16) + "  len=" + t.len +
+              "  refs=" + t.refs + "  OK  <- first size that round-trips",
+          );
+          firstOK = n;
+          break;
+        }
+        say("    filler=0x" + n.toString(16) + "  FAILED  " + t.why);
+        try {
+          history.replaceState(null, "");
+        } catch (e) {}
+      }
+
+      say("");
       if (/deserialize/i.test(String(r.why))) {
+        say("    The throw came from history.state, not replaceState: the bytes");
+        say("    were stored and then refused on the way back out. On 14.02 the");
+        say("    same graph round-trips, so this is a firmware difference in the");
+        say("    deserialiser and no amount of grooming works around it.");
+      } else if (/replaceState/i.test(String(r.why))) {
+        say("    The throw came from replaceState, so the serialiser refused the");
+        say("    graph before it was ever stored. That is a size or shape limit,");
+        say("    and the ladder above is where it lifts.");
+      }
+      if (firstOK > 0) {
         say("");
-        say("    14.04's WebKit cannot deserialise the graph that 14.02's can.");
-        say("    That is a firmware difference, not a heap miss, and no amount of");
-        say("    grooming works around it -- the graph has to shrink. K,");
-        say("    CONTROL_INDEX and the filler count are the levers, all constants");
-        say("    at the top of core.js.");
+        say("    Ceiling: filler <= 0x" + firstOK.toString(16) + " round-trips.");
+        say("    core.js uses 0xfffd. Shrinking the filler alone does not move the");
+        say("    forged cell -- it moves the write that lands on it -- so the");
+        say("    graph has to be re-derived at the new size, not just truncated.");
+      } else {
+        say("");
+        say("    Nothing in the ladder round-tripped, down to 0xff filler. That is");
+        say("    not a size limit -- history state is broken on this page. Check");
+        say("    that the URL is not a data: or file: document.");
       }
     }
     /* drop the serialised state so the measurement below sees a clean heap */
@@ -728,15 +770,22 @@ async function main() {
       say("    serialised history buffer was reclaimed by something other than");
       say("    the predecessor and the deserialiser refused the bytes.");
       say("");
-      say("    histtest.html measures that round trip on its own, with no groom");
-      say("    in the way. Run it on a fresh process first: if the state survives");
-      say("    there, the serialiser is fine and this is placement. If it does");
-      say("    not, 14.04's WebKit is the difference and the graph has to shrink.");
+      say("    Stage 0c runs that same round trip on an idle heap, before any");
+      say("    groom. If it printed OK there, the serialiser is fine and this is");
+      say("    placement: tune ?g=slab: or ?g=pred:, one per run. If stage 0c");
+      say("    failed too, the ladder in it names the size ceiling.");
     } else {
       say("    A placement failure is a heap-layout miss, not a refusal to");
-      say("    allocate. Stage 0d measured " + mb(available) + " free and the");
-      say("    groom needs " + mb(NEED_BYTES) + ", so there was room for the");
-      say("    allocations themselves. What missed is where they landed.");
+      if (measured) {
+        say("    allocate. Stage 0d measured " + mb(available) + " free and the");
+        say("    groom needs " + mb(NEED_BYTES) + ", so there was room for the");
+        say("    allocations themselves. What missed is where they landed.");
+      } else {
+        say("    allocate. Stage 0d was skipped (?preflight=0), so there is no");
+        say("    free-memory figure for this run. The groom needs " +
+          mb(NEED_BYTES) + ".");
+        say("    What missed, assuming it fit, is where the allocations landed.");
+      }
       say("");
       say("    The usual cause is a web process carrying earlier runs: each one");
       say("    leaves a 0x50001-slot array and 65534 filler objects behind, and");
