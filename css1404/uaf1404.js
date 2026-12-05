@@ -495,7 +495,7 @@
   var RUN = false;
 
   async function runMixed() {
-    var timeoutMs = intArg("stimeout", 5000);
+    var timeoutMs = intArg("stimeout", 15000);
     var status = hexArg("status", 0x7a);
 
     /* a second press in the same document stacks another leak on top of the
@@ -525,7 +525,7 @@
     log("");
     log("=== mixed sweep: " + MIX.length + " sizes, status=0x" + status.toString(16) + " ===");
     log("  dig=" + intArg("dig", 1) + " deep=" + intArg("deep", 24) +
-      " rounds=" + intArg("rounds", 2) + " fill=" + FILLER_RULES);
+      " rounds=" + intArg("rounds", 1) + " fill=" + FILLER_RULES + " wait=" + timeoutMs + "ms");
 
     var steps = [
       /* cheap control: one buffer per class, the status written at 0x7a. */
@@ -546,7 +546,7 @@
       { free: true, per: intArg("deep", 32), scatter: true, lazy: false,
         label: "scatter, fillers freed" }
     ];
-    var rounds = Math.max(1, Math.min(steps.length, intArg("rounds", 2)));
+    var rounds = Math.max(1, Math.min(steps.length, intArg("rounds", 1)));
 
     var hit = null;
     for (var round = 0; round < rounds; round++) {
@@ -568,10 +568,9 @@
         log("      the free happened, the size is right, status is wrong.");
         break;
       }
-      if (round === 0 && rounds > 1) {
-        log("    (if the page dies on the next round, reload with ?rounds=1)");
-        log("    (this one allocates 864 buffers, about 240 KB)");
-      }
+      log("    settle time above is the verdict:");
+      log("      reject at 4-8s  -> the face errored normally, no dangling read");
+      log("      TIMEOUT at " + timeoutMs + "ms -> it never settles, the face is gone");
     }
 
     if (hit === null) {
