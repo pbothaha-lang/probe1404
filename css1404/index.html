@@ -73,6 +73,14 @@
 <pre id="seed">...</pre>
 <div class="bar"><button id="copySeed">copy seed block</button></div>
 
+<h2>Strict seed</h2>
+<p class="sub">every unmeasured key is null. the table throws on null instead of falling back, so the chain stops at the first unknown and names it.</p>
+<pre id="strict">...</pre>
+<div class="bar"><button id="copyStrict">copy strict seed</button></div>
+
+<h2>Anchor deltas</h2>
+<p class="sub">the three values the run log measures are the only scale available. use them to judge how far an unmeasured key probably moved.</p>
+<pre id="deltas">...</pre>
 <h2>Already pinned by the SploitHEN log</h2>
 <pre id="pinned">...</pre>
 
@@ -111,7 +119,7 @@
     },
   };
 </script>
-<script src="constants.js?v=r22"></script>
-<script src="census.js?v=r22"></script>
+<script src="constants.js?v=r23"></script>
+<script src="census.js?v=r23"></script>
 </body>
 </html>

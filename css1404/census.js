@@ -11,6 +11,8 @@
   var verdictEl = document.getElementById("verdict");
   var tbodyEl = document.querySelector("#table tbody");
   var seedEl = document.getElementById("seed");
+  var strictEl = document.getElementById("strict");
+  var deltasEl = document.getElementById("deltas");
   var pinnedEl = document.getElementById("pinned");
   var nextEl = document.getElementById("next");
 
@@ -32,6 +34,14 @@
     return "<div><b>" + esc(k) + "</b><span>" + esc(v) + "</span></div>";
   }
 
+  function pad(s, n) {
+    var out = String(s);
+    while (out.length < n) {
+      out += " ";
+    }
+    return out;
+  }
+
   try {
     version.init();
   } catch (e) {
@@ -40,14 +50,6 @@
   }
 
   var fwLabel = version.major + "." + version.minor.toString(16).padStart(2, "0");
-
-  headEl.innerHTML =
-    kv("agent", version.ua) +
-    kv("firmware", fwLabel) +
-    kv("console", "PS" + version.console) +
-    kv("table major", version.major) +
-    kv("table minor", "0x" + version.minor.toString(16)) +
-    kv("own entry", "computing");
 
   var majors = Object.keys(constants_map).map(Number).sort(function (a, b) { return a - b; });
 
@@ -62,17 +64,16 @@
     entries.push("PS4 " + major + ": " + labels.join(" "));
   }
 
-  var ownMajor = Object.prototype.hasOwnProperty.call(constants_map, version.major);
-  var hasOwn = ownMajor &&
+  var hasOwn = Object.prototype.hasOwnProperty.call(constants_map, version.major) &&
     Object.prototype.hasOwnProperty.call(constants_map[version.major], version.minor);
 
-  var origin_note = version.preview
+  var originNote = version.preview
     ? "?ps= override - PREVIEW, not measured on this console"
     : "console user agent - this is the real firmware";
 
   headEl.innerHTML =
     kv("agent", version.ua) +
-    kv("source", origin_note) +
+    kv("source", originNote) +
     kv("firmware", fwLabel) +
     kv("console", "PS" + version.console) +
     kv("table major", version.major) +
@@ -123,6 +124,27 @@
     }
     return null;
   }
+
+  /* values the SploitHEN run log pins on 14.04. computed, never typed. */
+  var log = {
+    webkit_base: 0x817928000,
+    libc_base: 0x81d24c000,
+    libkernel_base: 0x818dfd80,
+    m_function: 0x819eae880,
+    error_addr: 0x818f9e70,
+    strerror_addr: 0x81d25cd00
+  };
+
+  var PINS = {
+    wk_expm1_builtin: log.m_function - log.webkit_base,
+    k__error: log.error_addr - log.libkernel_base,
+    c_strerror: log.strerror_addr - log.libc_base
+  };
+  var PIN_NOTE = {
+    wk_expm1_builtin: "m_function 0x" + log.m_function.toString(16) + " - webkit_base 0x" + log.webkit_base.toString(16),
+    k__error: "_error 0x" + log.error_addr.toString(16) + " - libkernel 0x" + log.libkernel_base.toString(16),
+    c_strerror: "strerror 0x" + log.strerror_addr.toString(16) + " - libc 0x" + log.libc_base.toString(16)
+  };
 
   var sorted = Array.from(keys).sort();
   var stale = 0;
@@ -186,8 +208,10 @@
   }
   tbodyEl.innerHTML = out.join("");
 
-  /* seed block in the exact shape constants.js uses */
   function lit(v) {
+    if (v === null || v === undefined) {
+      return "null";
+    }
     if (typeof v === "string") {
       return JSON.stringify(v);
     }
@@ -197,6 +221,7 @@
     return String(v);
   }
 
+  /* ---- draft seed: today's resolved values, runnable, tagged ---- */
   var seed = "    " + version.major + ": {\n      " + version.minor + ": {\n";
   for (var fj = 0; fj < results.length; fj++) {
     var r2 = results[fj];
@@ -204,60 +229,89 @@
       seed += "        " + r2.key + ": null, // no value anywhere\n";
       continue;
     }
-    var origin = r2.state === "own"
-      ? "own"
-      : "stale, from " + r2.src;
-    seed += "        " + r2.key + ": " + lit(r2.value) + ", // " + origin + "\n";
+    var origin2 = r2.state === "own" ? "own" : "stale, from " + r2.src;
+    seed += "        " + r2.key + ": " + lit(r2.value) + ", // " + origin2 + "\n";
   }
   seed += "      },\n    },\n";
   seedEl.textContent = seed;
 
-  document.getElementById("copySeed").addEventListener("click", function () {
-    var btn = document.getElementById("copySeed");
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(seed).then(function () {
-        btn.textContent = "copied";
-      }, function () {
-        btn.textContent = "copy blocked - select the block";
-      });
-    } else {
-      btn.textContent = "no clipboard - select the block";
+  /* ---- strict seed: measured or null. the Proxy throws on null. ---- */
+  var strict = "    " + version.major + ": {\n      " + version.minor + ": {\n";
+  var strictKnown = 0;
+  var strictNull = 0;
+  for (var gj = 0; gj < results.length; gj++) {
+    var r3 = results[gj];
+    if (Object.prototype.hasOwnProperty.call(PINS, r3.key)) {
+      strict += "        " + r3.key + ": " + lit(PINS[r3.key]) + ", // measured\n";
+      strictKnown++;
+      continue;
     }
-  });
-
-  /* values the SploitHEN log already pins on 14.04 */
-  var log = {
-    webkit_base: 0x817928000,
-    libc_base: 0x81d24c000,
-    libkernel_base: 0x818dfd80,
-    m_function: 0x819eae880,
-    error_addr: 0x818f9e70,
-    strerror_addr: 0x81d25cd00
-  };
-
-  var pinned = [
-    ["wk_expm1_builtin", log.m_function - log.webkit_base,
-      "m_function 0x" + log.m_function.toString(16) + " - webkit_base 0x" + log.webkit_base.toString(16)],
-    ["k__error", log.error_addr - log.libkernel_base,
-      "_error 0x" + log.error_addr.toString(16) + " - libkernel 0x" + log.libkernel_base.toString(16)],
-    ["c_strerror", log.strerror_addr - log.libc_base,
-      "strerror 0x" + log.strerror_addr.toString(16) + " - libc 0x" + log.libc_base.toString(16)]
-  ];
-
-  var pinnedLines = [];
-  for (var pi = 0; pi < pinned.length; pi++) {
-    var p = pinned[pi];
-    var refNote = ref !== null && Object.prototype.hasOwnProperty.call(ref, p[0])
-      ? "   " + REF_MAJOR + "." + REF_MINOR.toString(16).padStart(2, "0") + ": 0x" + ref[p[0]].toString(16)
-      : "";
-    pinnedLines.push(p[0].padEnd(22) + "0x" + p[1].toString(16) + "  = " + p[2] + refNote);
+    strict += "        " + r3.key + ": null,\n";
+    strictNull++;
   }
-  pinnedEl.textContent = pinnedLines.join("\n");
+  strict += "      },\n    },\n";
+  strictEl.textContent = strict;
+
+  function wireCopy(btnId, text) {
+    var btn = document.getElementById(btnId);
+    btn.addEventListener("click", function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(function () {
+          btn.textContent = "copied";
+        }, function () {
+          btn.textContent = "copy blocked - select the block";
+        });
+      } else {
+        btn.textContent = "no clipboard - select the block";
+      }
+    });
+  }
+  wireCopy("copySeed", seed);
+  wireCopy("copyStrict", strict);
+
+  /* ---- anchor deltas: how far each measured value moved ---- */
+  var order = ["wk_expm1_builtin", "k__error", "c_strerror"];
+  var deltaLines = [];
+  deltaLines.push(pad("constant", 20) + pad("chain would use", 18) + pad("measured", 14) + "delta");
+  deltaLines.push("--------------------------------------------------------------------------");
+  for (var dj = 0; dj < order.length; dj++) {
+    var name = order[dj];
+    var base = null;
+    var baseSrc = "-";
+    for (var bj = 0; bj < results.length; bj++) {
+      if (results[bj].key === name) {
+        base = results[bj].value;
+        baseSrc = results[bj].src;
+        break;
+      }
+    }
+    if (base === null) {
+      deltaLines.push(pad(name, 20) + pad("none", 18) + pad("0x" + PINS[name].toString(16), 14) + "n/a");
+      continue;
+    }
+    var d = PINS[name] - base;
+    var sign = d >= 0 ? "+" : "-";
+    var absD = d < 0 ? -d : d;
+    deltaLines.push(
+      pad(name, 20) +
+      pad("0x" + base.toString(16) + " (" + baseSrc + ")", 18) +
+      pad("0x" + PINS[name].toString(16), 14) +
+      sign + "0x" + absD.toString(16)
+    );
+  }
+  deltasEl.textContent = deltaLines.join("\n");
+
+  var pinLines = [];
+  for (var pi = 0; pi < order.length; pi++) {
+    var pn = order[pi];
+    pinLines.push(pad(pn, 22) + "0x" + PINS[pn].toString(16) + "  = " + PIN_NOTE[pn]);
+  }
+  pinnedEl.textContent = pinLines.join("\n");
 
   nextEl.innerHTML =
-    "These three are the only constants the log hands over for free. Everything else in the seed block " +
-    "needs the chain's own <code>arw</code> to measure: the CSSFontFace structure offsets by probing a live " +
-    "rule, the gadget RVAs by scanning <code>libSceNKWebKit</code> for the byte patterns named in the key, " +
-    "and the four kernel values (<code>SYSENT_661</code>, <code>JMP_RSI_GADGET</code>, <code>EVF_OFFSET</code>, " +
-    "<code>KL_LOCK</code>) only after the kernel read exists.";
+    "The strict seed resolves " + strictKnown + " key" + (strictKnown === 1 ? "" : "s") +
+    " and nulls " + strictNull + ". Drop that block into <code>ps4/constants.js</code> as a " +
+    "<code>" + version.major + ": { " + version.minor + ": { ... } }</code> entry and the Proxy " +
+    "stops falling back: <code>if (value === null) throw</code> fires on the first unknown, so the chain " +
+    "names what it is missing instead of running 11.02 offsets into a silent crash.";
 })();
