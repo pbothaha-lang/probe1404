@@ -44,12 +44,12 @@
     Bump BUILD here and the script src in probe1404.html together. If the two
     ever disagree, the header shows it.
 */
-import { establishPrimitive } from "./core.js?v=r16";
-import { installWindowP, pairStatus } from "./mem.js?v=r16";
-import { int64 } from "./int64.js?v=r16";
-import { PS4 } from "./ps4_offsets.js?v=r16";
+import { establishPrimitive } from "./core.js?v=r17";
+import { installWindowP, pairStatus } from "./mem.js?v=r17";
+import { int64 } from "./int64.js?v=r17";
+import { PS4 } from "./ps4_offsets.js?v=r17";
 
-const BUILD = "r16";
+const BUILD = "r17";
 
 /* ------------------------------------------------------------------ report */
 
@@ -516,18 +516,24 @@ async function main() {
       failed, and so did every filler count down to 0xff -- 255 objects, a few
       kilobytes. Nothing about that is a limit. It is the *content*.
 
-      So this walks the graph apart. Four variants, each one change away from
-      the one above it:
+      r16 walked the graph apart and named it. On 14.04:
 
-          exact             core.js's graph, bigint and all
-          number-not-bigint 1n << 40n replaced with the same value as a number
-          no-filler         outer[0] = null, nothing else changed
-          minimal           a plain object holding the same ref dup and sentinel
+          exact (Number)  OK    len=65536   refs=true  ctrl=-64000
+          exact (BigInt)  FAILED len=-327681 refs=false ctrl=-
 
-      If exact fails and number-not-bigint round-trips, the deserialiser cannot
-      read back a BigInt, and the fix is one constant in core.js. If minimal
-      fails too, history state is broken on this page and the primitive needs a
-      different first stage entirely.
+      One slot, one value, and the array comes back with a negative length and
+      no reference identity. replaceState accepts it and history.state throws
+      on the way out, which is a serialiser writing a tag its own deserialiser
+      cannot parse. core.js no longer puts a BigInt in the graph.
+
+      The variants stay so every future run re-proves it rather than trusting a
+      commit message, and so a different firmware shows up as a different
+      column instead of a mystery:
+
+          exact     core.js's graph as it is now, Number in the filler
+          bigint    the same graph with 1n << 40n, the r16 finding
+          no-filler outer[0] = null, isolates the nested array
+          minimal   a plain object, isolates the shape from the bulk
 
       Every branch reports the shape it actually got back, so a mismatch is
       never reported as a bare "FAILED" with no numbers attached.
@@ -564,10 +570,11 @@ async function main() {
 
   const HIST_VARIANTS = [
     {
+      /* core.js's graph as it is now: a Number in the filler's first slot. */
       name: "exact",
       build: function () {
         const outer = new Array(0x10000);
-        outer[0] = histFiller(0xfffd, 1n << 40n);
+        outer[0] = histFiller(0xfffd, HIST_BIGINT_VALUE);
         outer[1] = HIST_REF;
         outer[2] = HIST_REF;
         outer[0xffff] = HIST_SENTINEL;
@@ -578,10 +585,16 @@ async function main() {
       },
     },
     {
-      name: "number-not-bigint",
+      /*
+          The graph as it was before r17, differing only by that one slot. On
+          14.04 this is the variant that fails, which is the whole finding --
+          keeping it in the list means every future run re-proves the diagnosis
+          instead of trusting a commit message.
+      */
+      name: "bigint",
       build: function () {
         const outer = new Array(0x10000);
-        outer[0] = histFiller(0xfffd, HIST_BIGINT_VALUE);
+        outer[0] = histFiller(0xfffd, 1n << 40n);
         outer[1] = HIST_REF;
         outer[2] = HIST_REF;
         outer[0xffff] = HIST_SENTINEL;
@@ -613,7 +626,6 @@ async function main() {
           b: HIST_REF,
           c: HIST_REF,
           d: HIST_SENTINEL,
-          e: 1n << 40n,
         };
       },
       check: function (h) {
@@ -682,30 +694,33 @@ async function main() {
     }
 
     const exact = results["exact"];
-    const num = results["number-not-bigint"];
+    const big = results["bigint"];
     const noFill = results["no-filler"];
     const min = results["minimal"];
 
     say("");
-    if (exact.ok) {
-      say("    The exact graph round-trips. The serialiser is fine on this");
-      say("    firmware and a probe miss is placement, not the format.");
-    } else if (num.ok && !exact.ok) {
-      say("    BigInt is the break. The identical graph with a Number in place of");
-      say("    1n << 40n round-trips; with the BigInt it does not. replaceState");
-      say("    stores it and history.state cannot read it back, which is why the");
-      say("    throw arrives from the read and not the write.");
+    if (exact.ok && big && !big.ok) {
+      say("    The fix holds. The graph with a Number round-trips and the same");
+      say("    graph with the BigInt does not, so the deserialiser is the");
+      say("    difference and it is now out of the way. core.js uses the Number.");
       say("");
-      say("    The fix is one constant: FILLER_BIGINTS in core.js. A Number at");
-      say("    that slot keeps the array dense and the slot tagged, and the groom");
-      say("    never reads the filler's first element -- it is there to give the");
-      say("    serialiser one non-object per array.");
-    } else if (noFill.ok && !exact.ok) {
-      say("    The filler array is the break, not the BigInt: the same outer array");
-      say("    with outer[0] = null round-trips, and with the 0xfffd-slot filler it");
-      say("    does not. The deserialiser is choking on the nested array, not on");
-      say("    the scalar inside it.");
-    } else if (min.ok && !exact.ok) {
+      say("    A stage 1 miss from here is placement, not the format. Tune");
+      say("    ?g=slab: or ?g=pred:, one per run.");
+    } else if (exact.ok && big && big.ok) {
+      say("    Both variants round-trip, so this browser is not the one that");
+      say("    breaks on BigInt. Nothing to see here -- the fix is harmless and");
+      say("    the next question is placement.");
+    } else if (!exact.ok && big && big.ok) {
+      say("    The Number variant failed and the BigInt one passed, which is the");
+      say("    opposite of the 14.04 result. That points at the graph's size in");
+      say("    the serialised buffer rather than the value, so the filler count");
+      say("    is the lever.");
+    } else if (!exact.ok && noFill.ok) {
+      say("    The filler array is the break, not the scalar inside it: the same");
+      say("    outer array with outer[0] = null round-trips, and with the");
+      say("    0xfffd-slot filler it does not. The deserialiser is choking on the");
+      say("    nested array.");
+    } else if (!exact.ok && min.ok) {
       say("    Only the size of the graph breaks it. The minimal object round-trips");
       say("    with the same reference pair and the same sentinel, so the");
       say("    deserialiser is fine with the shape and refuses the bulk.");

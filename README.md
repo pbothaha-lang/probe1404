@@ -116,38 +116,50 @@ so the number stage 0d prints is what the groom actually has left.
 
 r15 measured size and killed that theory outright: the exact graph failed and so
 did every filler count down to `0xff`. A few kilobytes is not a limit, so the
-break is in the *content*. r16 walks the graph apart instead:
+break is in the *content*. r16 walked the graph apart and named it — on 14.04:
+
+```
+    exact   FAILED  [object Array] len=-327681 refs=false ctrl=- first=object firstLen=65533 first0=bigint
+    bigint  OK      [object Array] len=65536  refs=true  ctrl=-64000 first=object firstLen=65533 first0=number
+```
+
+One slot, one value, and the array comes back with a **negative length** and no
+reference identity. `replaceState` accepts it and `history.state` throws on the
+way out, which is a serialiser writing a tag its own deserialiser cannot parse.
+
+**`core.js` no longer puts a BigInt in the graph.** `FILLER_SCALARS` fills that
+slot with `1 << 40` as a Number — exact in a double, same eight bytes, and the
+groom never reads the value; it exists so the serialiser sees a non-object in
+the array and keeps it dense.
+
+Stage 0c keeps both variants so every run re-proves the diagnosis instead of
+trusting a commit message:
 
 ```
 [0c] history state round-trip -- which part of the graph breaks?
-    exact             FAILED  history.state TypeError: Unable to deserialize data.
-    number-not-bigint OK      [object Array] len=65536 refs=true ctrl=-64000 first=object firstLen=65533 first0=number
+    exact             OK      [object Array] len=65536 refs=true ctrl=-64000 first=object firstLen=65533 first0=number
+    bigint            OK      [object Array] len=65536 refs=true ctrl=-64000 first=object firstLen=65533 first0=bigint
     no-filler         OK      [object Array] len=65536 refs=true ctrl=-64000 first=- firstLen=- first0=-
     minimal           OK      [object Object] len=- refs=true ctrl=- first=- firstLen=- first0=-
 ```
 
-Four variants, each one change from the one above:
-
-| variant | change |
+| variant | what it isolates |
 | --- | --- |
-| `exact` | core.js's graph, `1n << 40n` and all |
-| `number-not-bigint` | that BigInt replaced with the same value as a Number |
-| `no-filler` | `outer[0] = null`, nothing else |
-| `minimal` | a plain object holding the same ref pair and sentinel |
+| `exact` | core.js's graph as it is now, Number in the filler |
+| `bigint` | the same graph with `1n << 40n` — the r16 finding |
+| `no-filler` | `outer[0] = null`, isolates the nested array |
+| `minimal` | a plain object, isolates the shape from the bulk |
 
 Every branch prints the shape it actually got back — class, length, reference
 identity, sentinel, and the type of the filler's first slot — so a mismatch is
 never a bare `FAILED` with no numbers.
 
-* **`exact` OK** → the serialiser is fine; a probe miss is placement. Tune
-  `?g=slab:` / `?g=pred:`, one per run.
-* **`number-not-bigint` OK, `exact` FAILED** → the deserialiser cannot read back
-  a BigInt. The fix is one constant, `FILLER_BIGINTS` in `core.js`.
-* **`no-filler` OK, `exact` FAILED** → the nested filler array is the break, not
-  the scalar inside it.
-* **`minimal` FAILED too** → history state is broken on this page for anything
-  but the simplest value, and the primitive needs a first stage that does not go
-  through `replaceState`.
+* **`exact` OK, `bigint` FAILED** → the fix holds; the serialiser is out of the
+  way and a stage 1 miss is placement. Tune `?g=slab:` / `?g=pred:`.
+* **both OK** → this browser never had the BigInt problem; the fix is harmless.
+* **`no-filler` OK, `exact` FAILED** → the nested filler array is the break.
+* **`minimal` FAILED too** → history state is broken on this page and the
+  primitive needs a first stage that does not go through `replaceState`.
 
 `?hist=0` skips it.
 
