@@ -150,6 +150,32 @@ trusting a commit message:
 | `no-filler` | `outer[0] = null`, isolates the nested array |
 | `minimal` | a plain object, isolates the shape from the bulk |
 
+##### What the BigInt did and did not cause
+
+A landed groom **overwrites** the whole serialised buffer with the predecessor's
+fake pointers, so a successful reclaim never sees the BigInt at all. A missed
+groom leaves the real graph in place, and *that* is what the BigInt breaks. So
+the throw was a **miss detector**, not the cause of the miss.
+
+Removing it still matters, because of what happens on a miss. `loadHistoryCritical`
+checks the deserialised length against `EXPECTED_LENGTH = 0x50001` before it
+touches anything:
+
+```js
+result = history.state;
+compositionLength = result.length;
+if (compositionLength !== EXPECTED_LENGTH) { … retrySafe = true; compositionState = 3; }
+```
+
+With the BigInt, the read threw and the length check was never reached. Without
+it, a miss returns the real graph — length `0x10000`, not `0x50001` — and the
+loop takes the **clean** path: state 3, `retrySafe = true`, retry. That is the
+difference between a miss that kills the attempt and a miss that reports itself
+and asks for another.
+
+Which is why `?attempts=` is meaningful again. One attempt is still the default;
+four is now worth a run, because a miss no longer poisons the retry decision.
+
 Every branch prints the shape it actually got back — class, length, reference
 identity, sentinel, and the type of the filler's first slot — so a mismatch is
 never a bare `FAILED` with no numbers.
