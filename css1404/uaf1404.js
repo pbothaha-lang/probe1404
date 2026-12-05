@@ -116,6 +116,16 @@
      hardware already carried it. */
   var MIX = SETS[1].concat(SETS[2]).concat(SETS[3]);
 
+  /* Strings are cheap -- one 0x800 string is two kilobytes -- so the string
+     sweep covers the entire small-object range instead of the 27 classes the
+     buffer sweep could afford. If 14.04's CSSFontFace grew past 0x280, the
+     buffer range never covered it and every miss so far is explained. */
+  var STR_SIZES = (function () {
+    var out = [];
+    for (var s = 0x40; s <= 0x800; s += 8) out.push(s);
+    return out;
+  })();
+
   var STATUSES = [0x7a, 0x78, 0x80, 0x70, 0x60, 0xa8, 0x120];
   var FAMILIES = ["Helvetica", "Arial", "Sans Serif", "sans-serif", "Times New Roman"];
 
@@ -300,7 +310,7 @@
                 step("3 kept");
               } else {
               style.sheet.deleteRule(uafIndex);
-              void document.body.offsetTop;
+              if (op !== "norecalc") void document.body.offsetTop;
               step("3 freed");
               }
 
@@ -324,7 +334,7 @@
                 style.sheet.insertRule("@font-face { font-family: b; src: local(" +
                   fam + "); unicode-range: U+0042; }", style.sheet.cssRules.length);
                 void document.body.offsetTop;
-              } else if (op === "strings") {
+              } else if (op === "strings" || op === "norecalcStrings") {
                 step("4 strings");
                 for (var si = 0; si < plan.length; si++) {
                   for (var sc = 0; sc < plan[si].count; sc++) {
@@ -558,7 +568,7 @@
   var RUN = false;
 
   async function runMixed() {
-    var timeoutMs = intArg("stimeout", 6000);
+    var timeoutMs = intArg("stimeout", 8000);
     var status = hexArg("status", 0x7a);
 
     /* a second press in the same document stacks another leak on top of the
@@ -591,28 +601,20 @@
       " rounds=" + intArg("rounds", 2) + " fill=" + FILLER_RULES + " wait=" + timeoutMs + "ms");
 
     var steps = [
-      /* THE ALLOCATOR QUESTION. the control settled at 99ms and the same
-         trigger with one deleteRule hung for 15s, so the face is freed and
-         the load is reading dead memory. the only open question is where that
-         chunk went. this round puts a real CSSFontFace back into the same
-         instant: delete B, then immediately insert a fresh local rule for the
-         same family and recalc. if the load settles, the chunk is reachable
-         by rule allocation and is therefore in fastMalloc exactly as expected.
-         if it still hangs, the free list never gave the chunk back and the
-         spray is not the problem. */
-      { free: false, per: 0, scatter: false, lazy: false, op: "refont", url: "4",
-        label: "delete + new rule, no spray" },
-      /* THE CHANNEL. same trigger, but the reclaim comes from JS strings
-         instead of ArrayBuffers. LChar string data is allocated by StringImpl
-         with fastMalloc -- the same allocator CSSFontFace lives in -- while
-         ArrayBuffer data goes through bmalloc. every string is zeros with the
-         status byte written at six candidate offsets at once, so a wrong
-         offset guess costs one harmless byte. */
-      { free: false, per: intArg("dig", 1), scatter: false, lazy: false, op: "strings", url: "5",
-        label: "delete + string spray, 1 per class" },
-      /* control for the same page, cheap. */
-      { free: false, per: 0, scatter: false, lazy: false, op: "deleteOnly", url: "6",
-        label: "delete only, no spray" }
+      /* r37 refont hung. that does not prove the chunk is never freed -- it
+         proves the fresh CSSFontFace did not land on it. the recalc between
+         the delete and the new rule allocates a great deal (rule list,
+         style rule, family strings) and any one of those can take the freed
+         chunk before the new rule is even built. so this round deletes and
+         sprays with no recalc in between: whatever allocation happens next
+         is ours. */
+      { free: false, per: 1, scatter: true, lazy: false, op: "norecalc", url: "7",
+        label: "delete + buffers, no recalc between" },
+      /* same ordering, but strings, and the range is the whole small-object
+         heap: 0x40 to 0x800 in 8-byte steps, 217 classes. if 14.04 grew
+         CSSFontFace past 0x280 the old sweep never covered it. */
+      { free: false, per: 1, scatter: false, lazy: false, op: "norecalcStrings", url: "8",
+        label: "delete + strings, no recalc, 0x40..0x800" }
     ];
     var rounds = Math.max(1, Math.min(steps.length, intArg("rounds", 2)));
 
@@ -620,10 +622,11 @@
     var control = null;
     for (var round = 0; round < rounds; round++) {
       var step = steps[round];
+      var sizes = (step.op === "strings" || step.op === "norecalcStrings") ? STR_SIZES : MIX;
       log("  round " + (round + 1) + ": " + step.label +
-        ", " + step.per + " per size = " + (MIX.length * step.per) + " buffers, " +
-        Math.round(MIX.length * step.per * 0.28) + " KB");
-      var plan = step.per > 0 ? planOf(MIX, step.per) : [];
+        ", " + sizes.length + " classes x " + step.per + " = " +
+        (sizes.length * step.per) + " allocations");
+      var plan = step.per > 0 ? planOf(sizes, step.per) : [];
       var r = await attemptPlan(plan, status, timeoutMs, fam, step.free, step.scatter, step.lazy, step.op, step.url);
       saveRun("mix-" + round, r);
       log("    " + oneLine(r));
@@ -643,15 +646,9 @@
         log("    is reading our allocation. unicodeRange below names the object.");
         break;
       }
-      if (round === 0) {
-        if (r.timedOut) {
-          log("    the fresh rule did NOT take the chunk. the free list never");
-          log("    handed it back, so no spray of any size can take it either.");
-        } else {
-          log("    the fresh rule took the chunk: the load settled. the chunk is");
-          log("    reusable by rule allocation, so the class is CSSFontFace's and");
-          log("    the miss was the ArrayBuffer allocator. string round next.");
-        }
+      if (round === 0 && r.timedOut) {
+        log("    ground truth: with no recalc between, the load never settles.");
+        log("    the object it is reading is not coming back on its own.");
       }
     }
 
