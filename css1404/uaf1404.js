@@ -525,32 +525,35 @@
     log("");
     log("=== mixed sweep: " + MIX.length + " sizes, status=0x" + status.toString(16) + " ===");
     log("  dig=" + intArg("dig", 1) + " deep=" + intArg("deep", 24) +
-      " rounds=" + intArg("rounds", 3) + " fill=" + FILLER_RULES);
+      " rounds=" + intArg("rounds", 2) + " fill=" + FILLER_RULES);
 
     var steps = [
-      /* clean, one buffer per class: the cheapest way to catch a free whose
-         chunk is at the head of its size class. */
+      /* cheap control: one buffer per class, the status written at 0x7a. */
       { free: false, per: intArg("dig", 1), scatter: false, lazy: false,
-        label: "clean, getter on A" },
-      /* the same spray, but the getter fires on B itself. B is then already in
-         the set's matching array when the rule is deleted, so the ordering of
-         collection cannot save the engine. */
-      { free: false, per: intArg("dig", 1), scatter: true, lazy: true,
-        label: "lazy, getter on B, scatter" },
-      /* scatter with the upstream getter, kept as the control. */
+        label: "clean, 1 per class" },
+      /* the shot. the load hangs, which means the face was freed while the set
+         still held it -- so the chunk exists somewhere and the only question
+         left is which size class, and whether ArrayBuffer data is even in the
+         same allocator. scatter puts Success at every offset, and 32 buffers
+         per class walks 32 chunks deep in every class at once. */
+      { free: false, per: intArg("deep", 32), scatter: true, lazy: false,
+        label: "scatter, 32 per class" },
+      /* controls, only with ?rounds=3 or more. */
       { free: false, per: intArg("dig", 1), scatter: true, lazy: false,
-        label: "scatter, getter on A" },
-      /* upstream order: free the filler faces too, then refill the holes. */
-      { free: true, per: intArg("deep", 24), scatter: false, lazy: false,
-        label: "deep, fillers freed" }
+        label: "scatter, 1 per class" },
+      { free: false, per: intArg("dig", 1), scatter: true, lazy: true,
+        label: "lazy, getter on B" },
+      { free: true, per: intArg("deep", 32), scatter: true, lazy: false,
+        label: "scatter, fillers freed" }
     ];
-    var rounds = Math.max(1, Math.min(steps.length, intArg("rounds", 3)));
+    var rounds = Math.max(1, Math.min(steps.length, intArg("rounds", 2)));
 
     var hit = null;
     for (var round = 0; round < rounds; round++) {
       var step = steps[round];
       log("  round " + (round + 1) + ": " + step.label +
-        ", " + step.per + " per size = " + (MIX.length * step.per) + " buffers");
+        ", " + step.per + " per size = " + (MIX.length * step.per) + " buffers, " +
+        Math.round(MIX.length * step.per * 0.28) + " KB");
       var r = await attemptPlan(planOf(MIX, step.per), status, timeoutMs, fam, step.free, step.scatter, step.lazy);
       saveRun("mix-" + round, r);
       log("    " + oneLine(r));
@@ -567,6 +570,7 @@
       }
       if (round === 0 && rounds > 1) {
         log("    (if the page dies on the next round, reload with ?rounds=1)");
+        log("    (this one allocates 864 buffers, about 240 KB)");
       }
     }
 
