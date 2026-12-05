@@ -44,12 +44,12 @@
     Bump BUILD here and the script src in probe1404.html together. If the two
     ever disagree, the header shows it.
 */
-import { establishPrimitive } from "./core.js?v=r20";
-import { installWindowP, pairStatus } from "./mem.js?v=r20";
-import { int64 } from "./int64.js?v=r20";
-import { PS4 } from "./ps4_offsets.js?v=r20";
+import { establishPrimitive } from "./core.js?v=r21";
+import { installWindowP, pairStatus } from "./mem.js?v=r21";
+import { int64 } from "./int64.js?v=r21";
+import { PS4 } from "./ps4_offsets.js?v=r21";
 
-const BUILD = "r20";
+const BUILD = "r21";
 
 /* ------------------------------------------------------------------ report */
 
@@ -678,7 +678,7 @@ async function main() {
     );
   }
 
-  if (params.get("hist") !== "0") {
+  if (params.get("hist") === "1") {
     say("[0c] history state round-trip -- which part of the graph breaks?");
     const results = {};
     for (const v of HIST_VARIANTS) {
@@ -799,7 +799,7 @@ async function main() {
       history.replaceState(null, "");
     } catch (e) {}
   } else {
-    say("[0c] history round-trip skipped (?hist=0)");
+    say("[0c] history round-trip skipped -- the diagnostics themselves prime the cache");
   }
 
   /* -- stage 0d: how much room is actually left -------------------------- */
