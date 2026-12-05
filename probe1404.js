@@ -44,12 +44,12 @@
     Bump BUILD here and the script src in probe1404.html together. If the two
     ever disagree, the header shows it.
 */
-import { establishPrimitive } from "./core.js?v=r12";
-import { installWindowP, pairStatus } from "./mem.js?v=r12";
-import { int64 } from "./int64.js?v=r12";
-import { PS4 } from "./ps4_offsets.js?v=r12";
+import { establishPrimitive } from "./core.js?v=r13";
+import { installWindowP, pairStatus } from "./mem.js?v=r13";
+import { int64 } from "./int64.js?v=r13";
+import { PS4 } from "./ps4_offsets.js?v=r13";
 
-const BUILD = "r12";
+const BUILD = "r13";
 
 /* ------------------------------------------------------------------ report */
 
@@ -588,6 +588,7 @@ async function main() {
   say("");
   say("[1] building the primitive (this is the slow, loud part)");
   let carrier;
+  let lastThrow = null;
   try {
     carrier = await establishPrimitive({
       maxAttempts: ATTEMPTS,
@@ -599,6 +600,7 @@ async function main() {
             showed a retry with no reason attached. Anything that names a miss
             or a placement is kept now, and ?verbose=1 keeps everything.
         */
+        if (/PLACEMENT-MISS|LOAD-THREW/i.test(t) && d) lastThrow = d;
         const keep =
           params.get("verbose") === "1" ||
           /FAIL|ERROR|THREW|RETRY|ABORT|PASS|OK|MISS|MOVE|GIVE-UP|BARRIER|PLACEMENT|COMPOS/i.test(t);
@@ -610,19 +612,38 @@ async function main() {
   } catch (e) {
     say("    establishPrimitive threw: " + (e && e.message ? e.message : e));
     say("");
-    say("    A placement failure is a heap-layout miss, not a refusal to");
-    say("    allocate. Stage 0b measured " + mb(available) + " free and the");
-    say("    groom needs " + mb(NEED_BYTES) + ", so there was room for the");
-    say("    allocations themselves. What missed is where they landed.");
-    say("");
-    say("    The usual cause is a web process carrying earlier runs: each one");
-    say("    leaves a 0x50001-slot array and 65534 filler objects behind, and");
-    say("    nothing a page can do reclaims them. The garbage survives a");
-    say("    reload because the process does.");
-    say("");
-    say("    Hold PS, Close Application, reopen the browser, load this page");
-    say("    once. Not a reboot -- the application going away is what frees");
-    say("    the process.");
+    if (lastThrow && /deserialize/i.test(lastThrow)) {
+      /*
+          The exception text this build was written to surface, and it names
+          something narrower than a heap miss: history.state threw before the
+          carrier was ever read, which is the placement the groom exists to
+          arrange. The serialised buffer was reclaimed by something that is not
+          the predecessor, so the deserialiser rejected the bytes.
+      */
+      say("    That is history.state failing to deserialise, not an allocation");
+      say("    failure. The throw came before the carrier was read, so the");
+      say("    serialised history buffer was reclaimed by something other than");
+      say("    the predecessor and the deserialiser refused the bytes.");
+      say("");
+      say("    histtest.html measures that round trip on its own, with no groom");
+      say("    in the way. Run it on a fresh process first: if the state survives");
+      say("    there, the serialiser is fine and this is placement. If it does");
+      say("    not, 14.04's WebKit is the difference and the graph has to shrink.");
+    } else {
+      say("    A placement failure is a heap-layout miss, not a refusal to");
+      say("    allocate. Stage 0b measured " + mb(available) + " free and the");
+      say("    groom needs " + mb(NEED_BYTES) + ", so there was room for the");
+      say("    allocations themselves. What missed is where they landed.");
+      say("");
+      say("    The usual cause is a web process carrying earlier runs: each one");
+      say("    leaves a 0x50001-slot array and 65534 filler objects behind, and");
+      say("    nothing a page can do reclaims them. The garbage survives a");
+      say("    reload because the process does.");
+      say("");
+      say("    Hold PS, Close Application, reopen the browser, load this page");
+      say("    once. Not a reboot -- the application going away is what frees");
+      say("    the process.");
+    }
     verdict("PROBE-PRIMITIVE-FAIL", "the primitive did not land in " + ATTEMPTS + " attempts");
     return;
   }

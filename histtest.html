@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>histtest -- can 14.04 round-trip the state object?</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; padding: 0; height: 100%; }
+  body {
+    background: #0b0d10;
+    color: #cfd6dd;
+    font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    flex: 0 0 auto;
+    padding: 10px 14px;
+    border-bottom: 1px solid #1d232b;
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; color: #e6edf3; letter-spacing: .02em; }
+  #state { font-size: 12px; padding: 2px 8px; border-radius: 3px; background: #1d232b; color: #8b98a5; }
+  #state.ok  { background: #0d2f1a; color: #5ee38b; }
+  #state.bad { background: #3a1212; color: #ff7b72; }
+  #out {
+    flex: 1 1 auto;
+    margin: 0;
+    padding: 12px 14px 40px;
+    overflow: auto;
+    white-space: pre;
+    font: inherit;
+    color: #b9c2cc;
+  }
+  footer { flex: 0 0 auto; padding: 8px 14px; border-top: 1px solid #1d232b; color: #55606c; font-size: 11px; }
+  a { color: #58a6ff; text-decoration: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>histtest</h1>
+  <span id="state">running</span>
+  <span style="color:#55606c;font-size:11px">history state round-trip only &mdash; no exploit, no modules</span>
+</header>
+<pre id="out">starting...</pre>
+<footer>
+  <a href="index.html">back</a> &nbsp;|&nbsp;
+  <a href="probe1404.html?report=1&amp;v=r13">last probe report</a> &nbsp;|&nbsp;
+  <span>histtest h1</span>
+</footer>
+<script>
+(function () {
+  "use strict";
+
+  var out = document.getElementById("out");
+  var stateEl = document.getElementById("state");
+  var lines = [];
+  var failures = 0;
+
+  function say(s) {
+    lines.push(s);
+    out.textContent = lines.join("\n");
+  }
+
+  function now() {
+    try { return performance.now(); } catch (e) { return Date.now(); }
+  }
+
+  function dur(a, b) {
+    return (b - a).toFixed(0) + "ms";
+  }
+
+  /*
+      The graph is core.js's, rebuilt exactly: a 0x10000-slot outer array whose
+      first slot holds a 0xfffd-slot filler of one bigint and the rest empty
+      objects, with the same object stored at index 1 and index 2 so the
+      serialiser's reference table has something to preserve, and a sentinel at
+      0xffff.
+
+      The exploit's whole first stage rests on this object surviving
+      replaceState and coming back out of history.state. If it cannot make that
+      round trip on an otherwise idle page, no amount of grooming helps, and
+      the failure has nothing to do with the primitive.
+  */
+  var REF = { marker: 0x51515151, kind: "serialized-reference" };
+  var SENTINEL = -64000;
+
+  function buildGraph(fillerCount) {
+    var filler = new Array(fillerCount);
+    var pos = 0;
+    var huge = 1n << 40n;
+    filler[pos++] = huge;
+    for (var o = 1; o < fillerCount; o++) filler[pos++] = {};
+
+    var outer = new Array(0x10000);
+    outer[0] = filler;
+    outer[1] = REF;
+    outer[2] = REF;
+    outer[0xffff] = SENTINEL;
+    return outer;
+  }
+
+  function roundTrip(label, fillerCount) {
+    var g = null;
+    var t0 = now();
+    try {
+      g = buildGraph(fillerCount);
+    } catch (e) {
+      failures++;
+      say("  " + label + "  BUILD THREW  " + e.name + ": " + e.message);
+      return null;
+    }
+    var tBuild = now();
+
+    try {
+      history.replaceState(g, "");
+    } catch (e) {
+      failures++;
+      say("  " + label + "  replaceState THREW  " + e.name + ": " + e.message);
+      return null;
+    }
+    var tStore = now();
+    g = null;
+
+    var s;
+    try {
+      s = history.state;
+    } catch (e) {
+      failures++;
+      say("  " + label + "  history.state THREW  " + e.name + ": " + e.message);
+      return null;
+    }
+    var tRead = now();
+
+    if (s === null) {
+      failures++;
+      say("  " + label + "  state came back null -- nothing was stored");
+      return null;
+    }
+
+    var sameRefs = s[1] === s[2];
+    var sentinel = s[0xffff];
+    var ok = s.length === 0x10000 && sameRefs && sentinel === SENTINEL;
+    if (!ok) failures++;
+
+    say(
+      "  " + label +
+      "  len=" + s.length +
+      "  refs=" + sameRefs +
+      "  ctrl=" + sentinel +
+      "  build=" + dur(t0, tBuild) +
+      " store=" + dur(tBuild, tStore) +
+      " read=" + dur(tStore, tRead) +
+      (ok ? "  OK" : "  MISMATCH"),
+    );
+
+    s = null;
+    return true;
+  }
+
+  function finish() {
+    if (failures === 0) {
+      stateEl.textContent = "round-trips";
+      stateEl.className = "ok";
+      say("");
+      say("VERDICT: history state survives on this firmware, at the exploit's own");
+      say("         size and well past it. A placement miss is the groom, not the");
+      say("         serialiser.");
+    } else {
+      stateEl.textContent = failures + " failure" + (failures === 1 ? "" : "s");
+      stateEl.className = "bad";
+      say("");
+      say("VERDICT: " + failures + " of these did not round-trip. The failures above");
+      say("         are the interesting ones: history.state throwing on an idle page");
+      say("         means this WebKit cannot deserialise what it was handed, which is");
+      say("         a firmware difference and not a heap-layout miss.");
+    }
+  }
+
+  say("histtest -- history state round-trip for the 14.04 gate");
+  say("build    h1");
+  say("ua       " + navigator.userAgent);
+  say("");
+
+  /* ---------------------------------------------------------- control ---- */
+
+  say("[1] control");
+  try {
+    history.replaceState({ a: 1, b: [2, 3] }, "");
+    var ctl = history.state;
+    if (ctl && ctl.a === 1 && ctl.b && ctl.b[1] === 3) {
+      say("  small object round-trips  OK");
+    } else {
+      failures++;
+      say("  small object came back wrong: " + String(ctl));
+    }
+  } catch (e) {
+    failures++;
+    say("  small object THREW  " + e.name + ": " + e.message);
+    say("  history.replaceState is not usable on this page at all");
+  }
+
+  /* --------------------------------------------------- the real shape ---- */
+
+  say("");
+  say("[2] the exact shape core.js stores (0xfffd filler)");
+  roundTrip("exact", 0xfffd);
+
+  /* ------------------------------------------------------- repeatability - */
+
+  say("");
+  say("[3] the same shape eight more times -- does it degrade?");
+  for (var i = 2; i <= 9; i++) roundTrip("repeat #" + i, 0xfffd);
+
+  /* ----------------------------------------------------------- the edge - */
+
+  /*
+      Where the size cap actually is. WebKit refuses an oversized history state
+      either by throwing or by silently storing null, and the two look nothing
+      alike in a log. Going past the real size says how much headroom the
+      exploit's graph has before it is sitting on the edge of a firmware limit
+      that 14.02 did not have.
+  */
+  say("");
+  say("[4] size ladder -- how far past the real graph does it still work?");
+  var ladder = [0x2ffff, 0x1ffff, 0xffff, 0x7fff, 0x3fff, 0xfff, 0x3ff];
+  for (var l = 0; l < ladder.length; l++) {
+    roundTrip("filler=0x" + ladder[l].toString(16), ladder[l]);
+  }
+
+  /* ------------------------------------------------------ under pressure - */
+
+  /*
+      The groom allocates 32 MB of drain and frees it again before reading the
+      state back. This does the same thing without the forged cell: if the read
+      only fails once the heap has been churned, the fault is pressure on the
+      serialised buffer, not the deserialiser's opinion of the bytes.
+  */
+  say("");
+  say("[5] exact graph, then 32 MB of drain churn, then read again");
+  roundTrip("before churn", 0xfffd);
+
+  var drain = [];
+  var drainFail = -1;
+  try {
+    for (var d = 0; d < 512; d++) drain.push(new ArrayBuffer(0x10000));
+  } catch (e) {
+    drainFail = drain.length;
+    say("  drain stopped after " + drainFail + " of 512: " + e.name + ": " + e.message);
+  }
+  if (drainFail < 0) say("  drain: 512 x 64 KB allocated (" + (512 * 64 / 1024).toFixed(0) + " MB)");
+  drain.length = 0;
+
+  var post;
+  try {
+    post = history.state;
+    if (post === null) {
+      failures++;
+      say("  after churn  state came back null");
+    } else {
+      say("  after churn  len=" + post.length + "  refs=" + (post[1] === post[2]));
+      post = null;
+    }
+  } catch (e) {
+    failures++;
+    say("  after churn  history.state THREW  " + e.name + ": " + e.message);
+  }
+
+  /* ------------------------------------------------------------ verdict - */
+
+  say("");
+  finish();
+})();
+</script>
+</body>
+</html>

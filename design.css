@@ -477,14 +477,16 @@ body::before {
 
 /* ------------------------------------------------------------- small view */
 
-@media (max-height: 620px) {
-  .stage { padding-top: 76px; }
+@media (max-height: 820px) {
+  .stage { padding-top: 70px; padding-bottom: 24px; }
   .orb { width: 112px; height: 112px; }
   .orb svg { width: 50px; height: 50px; }
   .title { font-size: 34px; }
   .hint { margin-top: 18px; }
+  .subtitle { margin-top: 10px; }
   .readout { margin-top: 20px; }
   .start { margin-top: 22px; padding: 18px 32px; }
+  .chips { margin-top: 18px; }
 }
 
 @media (max-width: 520px) {

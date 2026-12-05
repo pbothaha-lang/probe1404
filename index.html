@@ -6,7 +6,7 @@
 <title>EMBER — PS4 exploit host</title>
 <meta name="description" content="EMBER is a PlayStation 4 exploit host. Firmware 14.04 target: WebKit gate probe.">
 <meta name="theme-color" content="#0c0908">
-<link rel="stylesheet" href="design.css?v=1">
+<link rel="stylesheet" href="design.css?v=2">
 <script>
   /*
       The theme is applied before the body renders, otherwise the page paints
@@ -68,19 +68,20 @@
     </div>
     <div class="row">
       <span class="key">build</span>
-      <span class="val" id="build">r12</span>
+      <span class="val" id="build">r13</span>
     </div>
   </div>
 
-  <a class="start" id="start" href="probe1404.html?v=r12">
+  <a class="start" id="start" href="probe1404.html?v=r13">
     Start
     <small>builds the WebKit primitive — writes nothing to the kernel</small>
   </a>
 
   <div class="chips">
     <a class="chip" href="memtest.html">memtest</a>
-    <a class="chip" href="probe1404.html?report=1&amp;v=r12">last report</a>
-    <a class="chip" href="probe1404.html?verbose=1&amp;v=r12">verbose run</a>
+    <a class="chip" href="histtest.html">history test</a>
+    <a class="chip" href="probe1404.html?report=1&amp;v=r13">last report</a>
+    <a class="chip" href="probe1404.html?verbose=1&amp;v=r13">verbose run</a>
   </div>
 
 </main>
