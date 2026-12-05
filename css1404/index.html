@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>cssfontface - 14.04 constants census</title>
+<style>
+  :root {
+    --bg: #0b0d10;
+    --fg: #d7dce3;
+    --dim: #7d8794;
+    --line: #1d2230;
+    --good: #6ee7a8;
+    --bad: #ff7a7a;
+    --warn: #ffd166;
+    --acc: #8ab4ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--fg); }
+  body {
+    font: 15px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    padding: 18px 20px 48px;
+    max-width: 1180px;
+  }
+  h1 { font-size: 17px; font-weight: 600; letter-spacing: .04em; margin: 0 0 2px; }
+  h2 { font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+       color: var(--dim); margin: 26px 0 8px; }
+  .sub { color: var(--dim); font-size: 13px; margin: 0 0 6px; }
+  .kv { display: grid; grid-template-columns: 190px 1fr; gap: 2px 14px; margin: 8px 0 0; }
+  .kv b { color: var(--dim); font-weight: 500; }
+  table { border-collapse: collapse; width: 100%; margin-top: 6px; }
+  th, td { text-align: left; padding: 3px 10px 3px 0; border-bottom: 1px solid var(--line);
+           font-size: 13px; white-space: nowrap; }
+  th { color: var(--dim); font-weight: 500; }
+  td.hex { color: var(--acc); }
+  td.src { color: var(--dim); }
+  .stale { color: var(--warn); }
+  .ok { color: var(--good); }
+  .bad { color: var(--bad); }
+  pre {
+    background: #0f1319; border: 1px solid var(--line); border-radius: 6px;
+    padding: 12px 14px; overflow: auto; font-size: 12.5px; line-height: 1.5;
+    color: #c9d2de; margin: 6px 0 0;
+  }
+  .note { border-left: 2px solid var(--line); padding: 2px 0 2px 12px; color: var(--dim);
+          font-size: 13px; margin: 10px 0; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  button {
+    font: inherit; font-size: 13px; color: var(--fg); background: #151a22;
+    border: 1px solid var(--line); border-radius: 5px; padding: 5px 12px; cursor: pointer;
+  }
+  button:active { background: #1d2430; }
+</style>
+</head>
+<body>
+<h1>cssfontface - 14.04 constants census</h1>
+<p class="sub">reads the chain's own constants table and says what your console resolves, key by key.</p>
+
+<div class="kv" id="head"></div>
+
+<h2>What the table covers</h2>
+<div class="kv" id="coverage"></div>
+
+<h2>Every key, resolved</h2>
+<div class="note" id="verdict"></div>
+<table id="table">
+  <thead><tr><th>constant</th><th>11.02 value</th><th>your console</th><th>source</th><th>state</th></tr></thead>
+  <tbody></tbody>
+</table>
+
+<h2>Seed block</h2>
+<p class="sub">paste-ready, values from 11.02 until each one is measured on 14.04.</p>
+<pre id="seed">...</pre>
+<div class="bar"><button id="copySeed">copy seed block</button></div>
+
+<h2>Already pinned by the SploitHEN log</h2>
+<pre id="pinned">...</pre>
+
+<h2>Next</h2>
+<p class="sub" id="next"></p>
+
+<script>
+  /* same parse as cssfontface/misc.js - minor is read as hex, "04" -> 4 */
+  const version = {
+    console: undefined,
+    major: undefined,
+    minor: undefined,
+    init() {
+      const ua = navigator.userAgent;
+      this.ua = ua;
+      const q = new URLSearchParams(location.search).get("ps");
+      if (q) {
+        const qm = q.match(/^(\d+)\.(\d+)$/);
+        if (qm === null) throw new Error("?ps= wants major.minor");
+        this.console = parseInt(new URLSearchParams(location.search).get("console") || "4", 10);
+        this.major = parseInt(qm[1], 10);
+        this.minor = parseInt(qm[2], 16);
+        return;
+      }
+      const m = ua.match(/PlayStation\s+(\d+)[/ ](\d+)\.(\d+)/);
+      if (m === null) throw new Error(ua + " not supported - add ?ps=14.04 to preview");
+      this.console = parseInt(m[1], 10);
+      this.major = parseInt(m[2], 10);
+      this.minor = parseInt(m[3], 16);
+    },
+    toString() {
+      return this.major + "." + this.minor.toString(16).padStart(2, "0");
+    },
+  };
+</script>
+<script src="constants.js?v=r21"></script>
+<script src="census.js?v=r21"></script>
+</body>
+</html>
