@@ -44,12 +44,12 @@
     Bump BUILD here and the script src in probe1404.html together. If the two
     ever disagree, the header shows it.
 */
-import { establishPrimitive } from "./core.js?v=r18";
-import { installWindowP, pairStatus } from "./mem.js?v=r18";
-import { int64 } from "./int64.js?v=r18";
-import { PS4 } from "./ps4_offsets.js?v=r18";
+import { establishPrimitive } from "./core.js?v=r20";
+import { installWindowP, pairStatus } from "./mem.js?v=r20";
+import { int64 } from "./int64.js?v=r20";
+import { PS4 } from "./ps4_offsets.js?v=r20";
 
-const BUILD = "r18";
+const BUILD = "r20";
 
 /* ------------------------------------------------------------------ report */
 
@@ -733,6 +733,71 @@ async function main() {
     say("");
     say("    ReplaceState stored every variant that reported a shape, so the");
     say("    write side is fine in all of them. The failures above are reads.");
+
+    /*
+        The question the hardware run left open.
+
+        stage 1 got the stored graph straight back -- len=0x10000, refs=true --
+        after a groom that frees a 4 MB slab and four holes and refills one of
+        them with 512 KB of fake pointers. If that refill had touched the
+        serialised buffer, the read could not have returned the stored graph.
+
+        Either the buffer was never freed, or it was freed and the read did not
+        re-deserialise it. The second one has a one-line test: read the state
+        twice and compare identity. A memoised state object hands back the same
+        reference forever, and no amount of heap work can change what it says.
+    */
+    say("");
+    say("[0c2] does history.state re-deserialise, or hand back one cached object?");
+    let memoised = null;
+    let freshAfterStore = null;
+    try {
+      const g1 = HIST_VARIANTS[0].build();
+      history.replaceState(g1, "");
+      const r1 = history.state;
+      const r2 = history.state;
+      memoised = r1 === r2;
+      say(
+        "    two reads of one stored graph  same-object=" + memoised +
+          "  len=" + (r1 && r1.length),
+      );
+
+      const g2 = HIST_VARIANTS[0].build();
+      history.replaceState(g2, "");
+      const r3 = history.state;
+      freshAfterStore = r3 !== r1;
+      say(
+        "    a second stored graph         new-object=" + freshAfterStore +
+          "  len=" + (r3 && r3.length),
+      );
+    } catch (e) {
+      say("    memo test threw: " + e.name + ": " + e.message);
+    }
+
+    say("");
+    if (memoised === true) {
+      say("    Memoised. history.state hands back the same object every read, so");
+      say("    only the FIRST read after a store can ever see a buffer that was");
+      say("    freed and refilled underneath it.");
+      say("");
+      say("    That is exactly what the primitive uses, and it means the order");
+      say("    matters more than the geometry: any read of history.state before");
+      say("    the groom primes the cache and the critical read then returns the");
+      say("    object built from the untouched graph.");
+      say("");
+      say("    This stage is such a read. Add ?hist=0 to the URL that is meant to");
+      say("    land the primitive, and the groom gets an unprimed state.");
+    } else if (memoised === false) {
+      say("    Not memoised. Each read deserialises afresh, so a freed and");
+      say("    refilled buffer would show up on any read, and the order does not");
+      say("    matter. The miss is placement: ?mem=1 through ?mem=5, or ?g= one");
+      say("    knob at a time.");
+    } else {
+      say("    The memo test did not complete, so it says nothing either way.");
+    }
+    try {
+      history.replaceState(null, "");
+    } catch (e) {}
   } else {
     say("[0c] history round-trip skipped (?hist=0)");
   }
