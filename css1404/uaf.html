@@ -57,37 +57,37 @@
 <div id="status">idle</div>
 
 <div class="bar">
-  <button id="run">run single attempt</button>
-  <a class="btn" href="?auto=1&amp;sweep=1">sweep sizes</a>
-  <a class="btn" href="?auto=1&amp;sweep=1&amp;wide=1&amp;stimeout=800">wide 0x80..0x180</a>
-  <a class="btn" href="?auto=1&amp;sweep=1&amp;wide=1&amp;stimeout=600">fast wide</a>
+  <button id="run">single attempt</button>
+  <a class="btn" href="?auto=1&amp;mode=chain&amp;chain=1&amp;wide=1&amp;from=0x80&amp;to=0x180&amp;step=0x8&amp;stimeout=1200">chain sweep 0x80..0x180</a>
+  <a class="btn" href="?auto=1&amp;mode=chain&amp;chain=1&amp;stimeout=2000">chain sweep, quick list</a>
+  <a class="btn" href="?report=1">report</a>
 </div>
 
 <h2>Log</h2>
-<pre id="log">press run, or load this page with ?auto=1</pre>
+<pre id="log">ready.</pre>
 
 <h2>Runs</h2>
 <pre id="results"></pre>
 
-<h2>What it is doing</h2>
+<h2>Why it navigates</h2>
 <div class="note">
-  A style rule declaring a font with a remote source is inserted, forced through style recalc so a
-  CSSFontFace exists, then deleted while <code>FontFaceSet::load</code> is still walking its
-  <code>matchingFaces</code> array with a raw pointer. <code>ArrayBuffer</code>s sized to
-  <code>CSSFontFace</code> are sprayed into the freed slot; the engine then reads the struct out of
-  attacker bytes.
+  A failed attempt leaves <code>document.fonts.load</code> unsettled forever, and that promise retains
+  the FontFaceSet and every rule it walked. Script cannot cancel it. Thirty-three attempts in one
+  document is what produced the "not enough memory" dialog. So the chain runs <b>one size per page
+  load</b> and navigates; the document teardown is the reset.
 </div>
 <div class="note">
   The reclaim signal is the refcount at offset 8 going from 1 to 2 when the engine touches the freed
-  slot. That happens regardless of what the status byte says, so the size can be measured before the
-  status offset is known.
+  slot. That happens before any status byte is read, so the size can be measured before
+  <code>m_status</code> is known.
 </div>
 <div class="note">
-  <b>Risk:</b> a wrong size leaves the freed pointer unreclaimed, and the engine may read it anyway.
-  That can kill the page. The console is fine, the browser recovers, reload and pick a different size.
+  <b>Risk:</b> a wrong size leaves the freed pointer unreclaimed and the engine may read it anyway.
+  That kills the page, not the console. If the chain stalls, open <code>?report=1</code> to see which
+  sizes landed.
 </div>
 
-<script src="uaf1404.js?v=r25"></script>
+<script src="uaf1404.js?v=r26"></script>
 <script>
   document.getElementById("run").addEventListener("click", function () {
     window.uaf1404.run();
