@@ -58,13 +58,11 @@
 <div id="status">idle</div>
 
 <div class="bar">
-  <a class="btn go" href="?go=1">START 1</a>
-  <a class="btn go" href="?go=2">START 2</a>
-  <a class="btn go" href="?go=3">START 3</a>
+  <a class="btn go" href="?go=all">FIND SIZE</a>
   <a class="btn" href="?report=1">report</a>
   <button id="run">single</button>
 </div>
-<p class="sub" style="margin-top:8px">press 1 first. it sweeps 0x90..0xd0 and stops on a reclaim. if it says no reclaim, press 2, then 3. each is 9 attempts, all in one page.</p>
+<p class="sub" style="margin-top:8px">one press. 28 sizes in a single trigger, up to 3 rounds, then it sweeps <code>m_status</code> at the size that landed. under a dozen triggers total.</p>
 
 <h2>Log</h2>
 <pre id="log">ready.</pre>
@@ -72,26 +70,25 @@
 <h2>Runs</h2>
 <pre id="results"></pre>
 
-<h2>Why it navigates</h2>
+<h2>How the size is found</h2>
 <div class="note">
-  A failed attempt leaves <code>document.fonts.load</code> unsettled forever, and that promise retains
-  the FontFaceSet and every rule it walked. Script cannot cancel it. The PS4 browser also does not hand
-  memory back on navigation the way a desktop one does, so both <b>33 attempts in one page</b> and
-  <b>33 page loads</b> end in the same "not enough memory" dialog. Hence: 9 attempts per page, small
-  spray, no navigation.
+  fastMalloc keeps one free list per size class, so the freed CSSFontFace is only reachable by an
+  allocation of its own class. The trigger frees the struct, then allocates four ArrayBuffers of every
+  candidate size in the same synchronous block. The matching class's first allocation takes the freed
+  chunk. Every buffer carries the same header, so the scan just looks for one whose refcount at offset
+  8 is no longer 1.
 </div>
 <div class="note">
-  The reclaim signal is the refcount at offset 8 going from 1 to 2 when the engine touches the freed
-  slot. That happens before any status byte is read, so the size can be measured before
-  <code>m_status</code> is known.
+  That refcount is touched before any status byte is read, so <code>sizeof</code> is measurable while
+  <code>m_status</code> is still unknown. Once a size lands, the same page sweeps the status offsets.
 </div>
 <div class="note">
-  <b>Risk:</b> a wrong size leaves the freed pointer unreclaimed and the engine may read it anyway.
-  That kills the page, not the console. If the chain stalls, open <code>?report=1</code> to see which
-  sizes landed.
+  A failed trigger leaves <code>document.fonts.load</code> unsettled forever and that promise cannot be
+  cancelled, so every miss costs memory. Hence three rounds and no navigation: the PS4 browser does not
+  hand a document's memory back on unload. A crash costs the page, not the console.
 </div>
 
-<script src="uaf1404.js?v=r28"></script>
+<script src="uaf1404.js?v=r29"></script>
 <script>
   document.getElementById("run").addEventListener("click", function () {
     window.uaf1404.run();
