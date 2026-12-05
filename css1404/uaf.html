@@ -46,6 +46,7 @@
     cursor: pointer; text-decoration: none; display: inline-block;
   }
   button:active { background: #1d2430; }
+  a.go { background: #1b3a2a; border-color: #2f6b4a; color: #b9ffd4; font-weight: 600; letter-spacing: .06em; }
   .note { border-left: 2px solid var(--line); padding: 2px 0 2px 12px; color: var(--dim);
           font-size: 13px; margin: 10px 0; }
 </style>
@@ -57,11 +58,11 @@
 <div id="status">idle</div>
 
 <div class="bar">
-  <button id="run">single attempt</button>
-  <a class="btn" href="?auto=1&amp;mode=chain&amp;chain=1&amp;wide=1&amp;from=0x80&amp;to=0x180&amp;step=0x8&amp;stimeout=1200">chain sweep 0x80..0x180</a>
-  <a class="btn" href="?auto=1&amp;mode=chain&amp;chain=1&amp;stimeout=2000">chain sweep, quick list</a>
+  <a class="btn go" href="?go=1">START SWEEP</a>
   <a class="btn" href="?report=1">report</a>
+  <button id="run">single attempt</button>
 </div>
+<p class="sub" style="margin-top:8px">the start button runs 33 sizes, one per page load, and stops when it finds a reclaim.</p>
 
 <h2>Log</h2>
 <pre id="log">ready.</pre>
@@ -87,7 +88,7 @@
   sizes landed.
 </div>
 
-<script src="uaf1404.js?v=r26"></script>
+<script src="uaf1404.js?v=r27"></script>
 <script>
   document.getElementById("run").addEventListener("click", function () {
     window.uaf1404.run();

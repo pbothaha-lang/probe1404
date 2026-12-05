@@ -493,6 +493,21 @@
 
   function boot() {
     var mode = Q.get("mode");
+
+    /* one short link does the whole thing: ?go=1 picks the wide range and the
+       sweep timeout, then the chain drives itself by navigation. */
+    if (Q.get("go") === "1") {
+      if (!Q.get("wide") && !Q.get("from")) {
+        Q.set("wide", "1");
+        Q.set("from", "0x80");
+        Q.set("to", "0x180");
+        Q.set("step", "0x8");
+      }
+      if (!Q.get("stimeout")) Q.set("stimeout", "1200");
+      Q.set("chain", "1");
+      Q.set("auto", "1");
+    }
+
     var chain = Q.get("chain") === "1";
 
     if (Q.get("report") === "1" || mode === "report") {
