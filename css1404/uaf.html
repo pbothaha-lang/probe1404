@@ -58,8 +58,9 @@
 
 <div class="bar">
   <button id="run">run single attempt</button>
-  <a class="btn" href="?auto=1&amp;sweep=1&amp;timeout=2000">sweep sizes</a>
-  <a class="btn" href="?auto=1&amp;sweep=1&amp;timeout=2000&amp;status=78">sweep, status=0x78</a>
+  <a class="btn" href="?auto=1&amp;sweep=1">sweep sizes</a>
+  <a class="btn" href="?auto=1&amp;sweep=1&amp;wide=1&amp;stimeout=800">wide 0x80..0x180</a>
+  <a class="btn" href="?auto=1&amp;sweep=1&amp;wide=1&amp;stimeout=600">fast wide</a>
 </div>
 
 <h2>Log</h2>
@@ -86,7 +87,7 @@
   That can kill the page. The console is fine, the browser recovers, reload and pick a different size.
 </div>
 
-<script src="uaf1404.js?v=r24"></script>
+<script src="uaf1404.js?v=r25"></script>
 <script>
   document.getElementById("run").addEventListener("click", function () {
     window.uaf1404.run();
