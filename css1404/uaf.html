@@ -3,96 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>cssfontface - 14.04 UAF probe</title>
+<title>uaf</title>
 <style>
-  :root {
-    --bg: #0b0d10;
-    --fg: #d7dce3;
-    --dim: #7d8794;
-    --line: #1d2230;
-    --good: #6ee7a8;
-    --bad: #ff7a7a;
-    --warn: #ffd166;
-    --acc: #8ab4ff;
-  }
-  * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--bg); color: var(--fg); }
+  html, body { margin: 0; background: #08090b; color: #cfd6df; }
   body {
-    font: 15px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    padding: 18px 20px 48px;
-    max-width: 1180px;
+    font: 15px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    padding: 14px 16px 40px;
   }
-  h1 { font-size: 17px; font-weight: 600; letter-spacing: .04em; margin: 0 0 2px; }
-  h2 { font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
-       color: var(--dim); margin: 26px 0 8px; }
-  .sub { color: var(--dim); font-size: 13px; margin: 0 0 6px; }
   pre {
-    background: #0f1319; border: 1px solid var(--line); border-radius: 6px;
-    padding: 12px 14px; overflow: auto; font-size: 12.5px; line-height: 1.5;
-    color: #c9d2de; margin: 6px 0 0; min-height: 60px; white-space: pre-wrap;
-    word-break: break-word;
+    margin: 0; white-space: pre-wrap; word-break: break-word;
+    font: inherit; font-size: 13px;
   }
-  #status {
-    display: inline-block; margin: 10px 0 0; padding: 4px 12px; border-radius: 5px;
-    border: 1px solid var(--line); background: #151a22; font-size: 13px;
-  }
-  #status.run { color: var(--warn); border-color: #3a3320; }
-  #status.ok { color: var(--good); border-color: #1d3a2a; }
-  #status.bad { color: var(--bad); border-color: #3a1d1d; }
-  .bar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
-  button, a.btn {
-    font: inherit; font-size: 13px; color: var(--fg); background: #151a22;
-    border: 1px solid var(--line); border-radius: 5px; padding: 6px 14px;
-    cursor: pointer; text-decoration: none; display: inline-block;
-  }
-  button:active { background: #1d2430; }
-  a.go { background: #1b3a2a; border-color: #2f6b4a; color: #b9ffd4; font-weight: 600; letter-spacing: .06em; }
-  .note { border-left: 2px solid var(--line); padding: 2px 0 2px 12px; color: var(--dim);
-          font-size: 13px; margin: 10px 0; }
+  #results { margin-top: 12px; color: #7d8794; }
 </style>
 </head>
 <body>
-<h1>cssfontface - 14.04 UAF probe</h1>
-<p class="sub">asks one question: does the FontFace use-after-free still fire on this WebKit build?</p>
-
-<div id="status">idle</div>
-
-<div class="bar">
-  <a class="btn go" href="?go=all">FIND SIZE</a>
-  <a class="btn" href="?report=1">report</a>
-  <button id="run">single</button>
-</div>
-<p class="sub" style="margin-top:8px">one press. 28 sizes in a single trigger, up to 3 rounds, then it sweeps <code>m_status</code> at the size that landed. under a dozen triggers total.</p>
-
-<h2>Log</h2>
-<pre id="log">ready.</pre>
-
-<h2>Runs</h2>
+<pre id="log">starting.</pre>
 <pre id="results"></pre>
-
-<h2>How the size is found</h2>
-<div class="note">
-  fastMalloc keeps one free list per size class, so the freed CSSFontFace is only reachable by an
-  allocation of its own class. The trigger frees the struct, then allocates four ArrayBuffers of every
-  candidate size in the same synchronous block. The matching class's first allocation takes the freed
-  chunk. Every buffer carries the same header, so the scan just looks for one whose refcount at offset
-  8 is no longer 1.
-</div>
-<div class="note">
-  That refcount is touched before any status byte is read, so <code>sizeof</code> is measurable while
-  <code>m_status</code> is still unknown. Once a size lands, the same page sweeps the status offsets.
-</div>
-<div class="note">
-  A failed trigger leaves <code>document.fonts.load</code> unsettled forever and that promise cannot be
-  cancelled, so every miss costs memory. Hence three rounds and no navigation: the PS4 browser does not
-  hand a document's memory back on unload. A crash costs the page, not the console.
-</div>
-
-<script src="uaf1404.js?v=r29"></script>
-<script>
-  document.getElementById("run").addEventListener("click", function () {
-    window.uaf1404.run();
-  });
-</script>
+<script src="uaf1404.js?v=r30"></script>
 </body>
 </html>
