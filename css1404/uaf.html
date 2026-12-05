@@ -58,11 +58,13 @@
 <div id="status">idle</div>
 
 <div class="bar">
-  <a class="btn go" href="?go=1">START SWEEP</a>
+  <a class="btn go" href="?go=1">START 1</a>
+  <a class="btn go" href="?go=2">START 2</a>
+  <a class="btn go" href="?go=3">START 3</a>
   <a class="btn" href="?report=1">report</a>
-  <button id="run">single attempt</button>
+  <button id="run">single</button>
 </div>
-<p class="sub" style="margin-top:8px">the start button runs 33 sizes, one per page load, and stops when it finds a reclaim.</p>
+<p class="sub" style="margin-top:8px">press 1 first. it sweeps 0x90..0xd0 and stops on a reclaim. if it says no reclaim, press 2, then 3. each is 9 attempts, all in one page.</p>
 
 <h2>Log</h2>
 <pre id="log">ready.</pre>
@@ -73,9 +75,10 @@
 <h2>Why it navigates</h2>
 <div class="note">
   A failed attempt leaves <code>document.fonts.load</code> unsettled forever, and that promise retains
-  the FontFaceSet and every rule it walked. Script cannot cancel it. Thirty-three attempts in one
-  document is what produced the "not enough memory" dialog. So the chain runs <b>one size per page
-  load</b> and navigates; the document teardown is the reset.
+  the FontFaceSet and every rule it walked. Script cannot cancel it. The PS4 browser also does not hand
+  memory back on navigation the way a desktop one does, so both <b>33 attempts in one page</b> and
+  <b>33 page loads</b> end in the same "not enough memory" dialog. Hence: 9 attempts per page, small
+  spray, no navigation.
 </div>
 <div class="note">
   The reclaim signal is the refcount at offset 8 going from 1 to 2 when the engine touches the freed
@@ -88,7 +91,7 @@
   sizes landed.
 </div>
 
-<script src="uaf1404.js?v=r27"></script>
+<script src="uaf1404.js?v=r28"></script>
 <script>
   document.getElementById("run").addEventListener("click", function () {
     window.uaf1404.run();
