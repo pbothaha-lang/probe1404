@@ -118,7 +118,7 @@ const HX_MEM_PROFILES = [
   },
 ];
 
-const HX_MEM =
+let HX_MEM =
   HX_MEM_PROFILES[HX_MEM_LEVEL] || null;
 
 
@@ -128,7 +128,7 @@ const HX_MEM =
 // 1.85 MB is enough. So the carrier starts small and grows only when
 // `sourceCovered` rejects an attempt, which keeps the largest piece of work
 // out of the window in which fakeHost's layout has to hold still.
-const CARRIER_CAP = HX_MEM ? HX_MEM.slots : 12000000;
+let CARRIER_CAP = HX_MEM ? HX_MEM.slots : 12000000;
 
 let CARRIER_SLOTS = Math.min(CARRIER_CAP, 400000);
 let CARRIER_BYTES = CARRIER_SLOTS * 8;
@@ -190,35 +190,112 @@ if (typeof _gOverride.drain === "number") {
   DRAIN_COUNT = HX_MEM.drain;
 }
 
-const DRAIN_SIZE = _g("drainsz", HX_MEM ? HX_MEM.drainsz : 0x10000);
-const SLAB_SIZE = _g("slab", HX_MEM ? HX_MEM.slab : 0x400000);
-const BUTTERFLY_HOLE_SIZE = _g("bfly", HX_MEM ? HX_MEM.bfly : 0x81000);
-const SEPARATOR_SIZE = _g("sep", HX_MEM ? HX_MEM.sep : 0x10000);
-const EARLY_HOLE_SIZE = _g("early", HX_MEM ? HX_MEM.early : 0x70000);
-const GUARD_SIZE = _g("guard", HX_MEM ? HX_MEM.guard : 0x90000);
-const PREDECESSOR_SIZE = _g("pred", HX_MEM ? HX_MEM.pred : 0x80000);
-const FINAL_HOLE_SIZE = _g("final", HX_MEM ? HX_MEM.final : 0x80000);
+let DRAIN_SIZE = _g("drainsz", HX_MEM ? HX_MEM.drainsz : 0x10000);
+let SLAB_SIZE = _g("slab", HX_MEM ? HX_MEM.slab : 0x400000);
+let BUTTERFLY_HOLE_SIZE = _g("bfly", HX_MEM ? HX_MEM.bfly : 0x81000);
+let SEPARATOR_SIZE = _g("sep", HX_MEM ? HX_MEM.sep : 0x10000);
+let EARLY_HOLE_SIZE = _g("early", HX_MEM ? HX_MEM.early : 0x70000);
+let GUARD_SIZE = _g("guard", HX_MEM ? HX_MEM.guard : 0x90000);
+let PREDECESSOR_SIZE = _g("pred", HX_MEM ? HX_MEM.pred : 0x80000);
+let FINAL_HOLE_SIZE = _g("final", HX_MEM ? HX_MEM.final : 0x80000);
 
 // 150 ms of idling before the critical load is an invitation to the GC.
 const CAPTURE_DELAY_MS = _g("cap", 50);
 const COMPOSE_DELAY_MS = _g("comp", 100);
 
 // Without the carrier -- that one grows, and is added in the getter below.
-const CORE_MEM_WITHOUT_CARRIER =
-  DRAIN_COUNT * DRAIN_SIZE +
-  SLAB_SIZE +
-  BUTTERFLY_HOLE_SIZE * 2 +
-  SEPARATOR_SIZE +
-  EARLY_HOLE_SIZE +
-  GUARD_SIZE +
-  PREDECESSOR_SIZE +
-  FINAL_HOLE_SIZE;
+function coreMemWithoutCarrier() {
+  return (
+    DRAIN_COUNT * DRAIN_SIZE +
+    SLAB_SIZE +
+    BUTTERFLY_HOLE_SIZE * 2 +
+    SEPARATOR_SIZE +
+    EARLY_HOLE_SIZE +
+    GUARD_SIZE +
+    PREDECESSOR_SIZE +
+    FINAL_HOLE_SIZE
+  );
+}
+
+/*
+    The attempt ladder.
+
+    The reference host -- raw13g's jb.js, the one that runs the 14.00-14.02
+    chain -- asks for EIGHT attempts, not one. The primitive is a heap
+    lottery: every attempt rebuilds the whole groom and draws again, and the
+    reference treats a single draw as a coin flip on hardware where the bug is
+    known to land.
+
+    probe1404 defaulted to one attempt because a miss is not free -- it leaves
+    the graph arrays behind -- but that made the gate stricter than the thing
+    it is testing. r22 walks a ladder instead: four draws at the reference
+    geometry, then one at each of the four documented light profiles. One load
+    therefore covers both "the reference wants another draw" and "the heap on
+    this firmware is tighter than 14.02's".
+
+    ?mem=N or ?hx1400=1 pins one profile and collapses the ladder to it.
+    ?ladder=N truncates it.
+*/
+const ATTEMPT_LADDER = (function () {
+  if (HX_MEM_LEVEL > 0) return [HX_MEM_LEVEL];
+  try {
+    const q = parseInt(
+      new URLSearchParams(location.search).get("ladder") || "",
+      10,
+    );
+    if (Number.isFinite(q) && q > 0)
+      return [0, 0, 0, 0, 2, 3, 4, 5].slice(0, Math.min(q, 8));
+  } catch (e) {}
+  return [0, 0, 0, 0, 2, 3, 4, 5];
+})();
+
+function applyProfile(level) {
+  HX_MEM = HX_MEM_PROFILES[level] || null;
+
+  DRAIN_COUNT =
+    typeof _gOverride.drain === "number"
+      ? _gOverride.drain
+      : HX_MEM
+        ? HX_MEM.drain
+        : 512;
+
+  DRAIN_SIZE = _g("drainsz", HX_MEM ? HX_MEM.drainsz : 0x10000);
+  SLAB_SIZE = _g("slab", HX_MEM ? HX_MEM.slab : 0x400000);
+  BUTTERFLY_HOLE_SIZE = _g("bfly", HX_MEM ? HX_MEM.bfly : 0x81000);
+  SEPARATOR_SIZE = _g("sep", HX_MEM ? HX_MEM.sep : 0x10000);
+  EARLY_HOLE_SIZE = _g("early", HX_MEM ? HX_MEM.early : 0x70000);
+  GUARD_SIZE = _g("guard", HX_MEM ? HX_MEM.guard : 0x90000);
+  PREDECESSOR_SIZE = _g("pred", HX_MEM ? HX_MEM.pred : 0x80000);
+  FINAL_HOLE_SIZE = _g("final", HX_MEM ? HX_MEM.final : 0x80000);
+
+  CARRIER_CAP = HX_MEM ? HX_MEM.slots : 12000000;
+  CARRIER_SLOTS = Math.min(CARRIER_CAP, 400000);
+  CARRIER_BYTES = CARRIER_SLOTS * 8;
+
+  return {
+    name: HX_MEM ? HX_MEM.name : "default",
+    drain: DRAIN_COUNT,
+    bytes: coreMemWithoutCarrier() + CARRIER_BYTES,
+  };
+}
+
+export function attemptLadder() {
+  return ATTEMPT_LADDER.slice();
+}
+
+export function setAttemptProfile(index) {
+  return applyProfile(ATTEMPT_LADDER[index % ATTEMPT_LADDER.length]);
+}
 
 globalThis.__CORE_MEM_INFO =
   Object.freeze({
     hx1400: HX1400_LIGHT_CORE,
-    memLevel: HX_MEM_LEVEL,
-    profile: HX_MEM ? HX_MEM.name : null,
+    get memLevel() {
+      return HX_MEM ? HX_MEM_PROFILES.indexOf(HX_MEM) : 0;
+    },
+    get profile() {
+      return HX_MEM ? HX_MEM.name : "default";
+    },
 
     // A getter, because the carrier grows: a plain field would keep showing
     // the starting value after the first growth and the readout would lie.
@@ -229,14 +306,16 @@ globalThis.__CORE_MEM_INFO =
       return CARRIER_BYTES;
     },
     slotsStart: CARRIER_SLOTS,
-    slotsCap: CARRIER_CAP,
+    get slotsCap() {
+      return CARRIER_CAP;
+    },
 
     drainCount: DRAIN_COUNT,
     drainSize: DRAIN_SIZE,
 
     slabSize: SLAB_SIZE,
     get estimatedBytes() {
-      return CORE_MEM_WITHOUT_CARRIER + CARRIER_BYTES;
+      return coreMemWithoutCarrier() + CARRIER_BYTES;
     },
   });
 
@@ -743,6 +822,7 @@ function resetAttemptState() {
 function startAttempt() {
   if (fakeReleased) return;
   if (stopped) return;
+  const geometry = setAttemptProfile(attemptNumber - 1);
   resetAttemptState();
   try {
     sessionStorage.setItem(attemptKey, String(attemptNumber));
@@ -751,7 +831,10 @@ function startAttempt() {
   } catch {}
   emit(
     "ATTEMPT-START",
-    `attempt-persisted=${attemptPersisted}` +
+    `attempt=${attemptNumber}-geometry=${geometry.name}` +
+      `-drain=${geometry.drain}x0x${DRAIN_SIZE.toString(16)}` +
+      `-need=${geometry.bytes}` +
+      `-attempt-persisted=${attemptPersisted}` +
       `-capture-ms=${CAPTURE_DELAY_MS}-compose-ms=${COMPOSE_DELAY_MS}`,
   );
   try {
