@@ -66,8 +66,13 @@
   var hasOwn = ownMajor &&
     Object.prototype.hasOwnProperty.call(constants_map[version.major], version.minor);
 
+  var origin_note = version.preview
+    ? "?ps= override - PREVIEW, not measured on this console"
+    : "console user agent - this is the real firmware";
+
   headEl.innerHTML =
     kv("agent", version.ua) +
+    kv("source", origin_note) +
     kv("firmware", fwLabel) +
     kv("console", "PS" + version.console) +
     kv("table major", version.major) +

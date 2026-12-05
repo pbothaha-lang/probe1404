@@ -83,6 +83,7 @@
   /* same parse as cssfontface/misc.js - minor is read as hex, "04" -> 4 */
   const version = {
     console: undefined,
+    preview: false,
     major: undefined,
     minor: undefined,
     init() {
@@ -95,6 +96,7 @@
         this.console = parseInt(new URLSearchParams(location.search).get("console") || "4", 10);
         this.major = parseInt(qm[1], 10);
         this.minor = parseInt(qm[2], 16);
+        this.preview = true;
         return;
       }
       const m = ua.match(/PlayStation\s+(\d+)[/ ](\d+)\.(\d+)/);
@@ -102,13 +104,14 @@
       this.console = parseInt(m[1], 10);
       this.major = parseInt(m[2], 10);
       this.minor = parseInt(m[3], 16);
+      this.preview = false;
     },
     toString() {
       return this.major + "." + this.minor.toString(16).padStart(2, "0");
     },
   };
 </script>
-<script src="constants.js?v=r21"></script>
-<script src="census.js?v=r21"></script>
+<script src="constants.js?v=r22"></script>
+<script src="census.js?v=r22"></script>
 </body>
 </html>
