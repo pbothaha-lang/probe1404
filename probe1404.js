@@ -44,12 +44,12 @@
     Bump BUILD here and the script src in probe1404.html together. If the two
     ever disagree, the header shows it.
 */
-import { establishPrimitive } from "./core.js?v=r15";
-import { installWindowP, pairStatus } from "./mem.js?v=r15";
-import { int64 } from "./int64.js?v=r15";
-import { PS4 } from "./ps4_offsets.js?v=r15";
+import { establishPrimitive } from "./core.js?v=r16";
+import { installWindowP, pairStatus } from "./mem.js?v=r16";
+import { int64 } from "./int64.js?v=r16";
+import { PS4 } from "./ps4_offsets.js?v=r16";
 
-const BUILD = "r15";
+const BUILD = "r16";
 
 /* ------------------------------------------------------------------ report */
 
@@ -510,38 +510,122 @@ async function main() {
           SSV-PLACEMENT-MISS [1] TypeError:Unable to deserialize data.
 
       That throw is core.js:942, history.state, before readBytes() has ever
-      touched the carrier. So it is measured here, alone, before the groom:
-      same graph, no drain, no slab, no forged cell.
+      touched the carrier.
 
-      It runs before the headroom measurement on purpose. The round trip
-      allocates a serialised copy and a deserialised copy of the graph and then
-      drops both, so whatever it leaves behind is what the groom actually has
-      to work with -- and the number printed after this should be the honest
-      one.
+      r15 measured it and killed the size theory outright: the exact graph
+      failed, and so did every filler count down to 0xff -- 255 objects, a few
+      kilobytes. Nothing about that is a limit. It is the *content*.
+
+      So this walks the graph apart. Four variants, each one change away from
+      the one above it:
+
+          exact             core.js's graph, bigint and all
+          number-not-bigint 1n << 40n replaced with the same value as a number
+          no-filler         outer[0] = null, nothing else changed
+          minimal           a plain object holding the same ref dup and sentinel
+
+      If exact fails and number-not-bigint round-trips, the deserialiser cannot
+      read back a BigInt, and the fix is one constant in core.js. If minimal
+      fails too, history state is broken on this page and the primitive needs a
+      different first stage entirely.
+
+      Every branch reports the shape it actually got back, so a mismatch is
+      never reported as a bare "FAILED" with no numbers attached.
 
       ?hist=0 skips it.
   */
   const HIST_REF = { marker: 0x51515151, kind: "serialized-reference" };
   const HIST_SENTINEL = -64000;
+  const HIST_BIGINT_VALUE = 1099511627776; /* 1n << 40n, as a number */
 
-  function histBuild(fillerCount) {
-    const filler = new Array(fillerCount);
-    const huge = 1n << 40n;
-    filler[0] = huge;
-    for (let o = 1; o < fillerCount; o++) filler[o] = {};
-
-    const outer = new Array(0x10000);
-    outer[0] = filler;
-    outer[1] = HIST_REF;
-    outer[2] = HIST_REF;
-    outer[0xffff] = HIST_SENTINEL;
-    return outer;
+  function histShape(s) {
+    const out = { cls: Object.prototype.toString.call(s) };
+    if (s === null || typeof s !== "object") return out;
+    try {
+      out.len = s.length === undefined ? "-" : s.length;
+      out.refs = s[1] === s[2];
+      out.ctrl = s[0xffff] === undefined ? "-" : s[0xffff];
+      out.first = s[0] === null || s[0] === undefined ? "-" : typeof s[0];
+      out.firstLen =
+        s[0] && typeof s[0].length === "number" ? s[0].length : "-";
+      out.first0 = s[0] && s[0].length ? typeof s[0][0] : "-";
+    } catch (e) {
+      out.shapeError = e.name + ": " + e.message;
+    }
+    return out;
   }
 
-  function histRoundTrip(fillerCount) {
-    let g = null;
+  function histFiller(count, first) {
+    const f = new Array(count);
+    f[0] = first;
+    for (let i = 1; i < count; i++) f[i] = {};
+    return f;
+  }
+
+  const HIST_VARIANTS = [
+    {
+      name: "exact",
+      build: function () {
+        const outer = new Array(0x10000);
+        outer[0] = histFiller(0xfffd, 1n << 40n);
+        outer[1] = HIST_REF;
+        outer[2] = HIST_REF;
+        outer[0xffff] = HIST_SENTINEL;
+        return outer;
+      },
+      check: function (h) {
+        return h.len === 0x10000 && h.refs === true && h.ctrl === HIST_SENTINEL;
+      },
+    },
+    {
+      name: "number-not-bigint",
+      build: function () {
+        const outer = new Array(0x10000);
+        outer[0] = histFiller(0xfffd, HIST_BIGINT_VALUE);
+        outer[1] = HIST_REF;
+        outer[2] = HIST_REF;
+        outer[0xffff] = HIST_SENTINEL;
+        return outer;
+      },
+      check: function (h) {
+        return h.len === 0x10000 && h.refs === true && h.ctrl === HIST_SENTINEL;
+      },
+    },
+    {
+      name: "no-filler",
+      build: function () {
+        const outer = new Array(0x10000);
+        outer[0] = null;
+        outer[1] = HIST_REF;
+        outer[2] = HIST_REF;
+        outer[0xffff] = HIST_SENTINEL;
+        return outer;
+      },
+      check: function (h) {
+        return h.len === 0x10000 && h.refs === true && h.ctrl === HIST_SENTINEL;
+      },
+    },
+    {
+      name: "minimal",
+      build: function () {
+        return {
+          a: 1,
+          b: HIST_REF,
+          c: HIST_REF,
+          d: HIST_SENTINEL,
+          e: 1n << 40n,
+        };
+      },
+      check: function (h) {
+        return h.cls === "[object Object]";
+      },
+    },
+  ];
+
+  function histProbe(v) {
+    let g;
     try {
-      g = histBuild(fillerCount);
+      g = v.build();
     } catch (e) {
       return { ok: false, why: "build " + e.name + ": " + e.message };
     }
@@ -562,81 +646,78 @@ async function main() {
     }
     if (s === null) return { ok: false, why: "state came back null" };
 
-    const out = {
-      ok: s.length === 0x10000 && s[1] === s[2] && s[0xffff] === HIST_SENTINEL,
-      len: s.length,
-      refs: s[1] === s[2],
-      ctrl: s[0xffff],
-    };
+    const shape = histShape(s);
     s = null;
-    return out;
+    return { ok: v.check(shape), shape: shape };
+  }
+
+  function histReport(r) {
+    if (!r.shape) return r.why;
+    const h = r.shape;
+    return (
+      h.cls +
+      " len=" + h.len +
+      " refs=" + h.refs +
+      " ctrl=" + h.ctrl +
+      " first=" + h.first +
+      " firstLen=" + h.firstLen +
+      " first0=" + h.first0 +
+      (h.shapeError ? " shapeError=" + h.shapeError : "")
+    );
   }
 
   if (params.get("hist") !== "0") {
-    say("[0c] history state round-trip (the groom's first stage, alone)");
-    const r = histRoundTrip(0xfffd);
-    if (r.ok) {
+    say("[0c] history state round-trip -- which part of the graph breaks?");
+    const results = {};
+    for (const v of HIST_VARIANTS) {
+      const r = histProbe(v);
+      results[v.name] = r;
       say(
-        "    exact graph  len=" + r.len + "  refs=" + r.refs +
-          "  ctrl=" + r.ctrl + "  OK",
+        "    " + v.name.padEnd(18) + (r.ok ? "OK      " : "FAILED  ") + histReport(r),
       );
-      say("    serialiser is fine on this firmware -- a probe miss is placement");
-    } else {
-      say("    exact graph  FAILED  " + r.why);
-
-      /*
-          One run has to answer both questions, because a second page load is
-          not on the table: whether the serialiser works at all, and if it does
-          not, at what size it starts working. So a failure walks the filler
-          count down and stops at the first size that round-trips. The first OK
-          in this ladder is the ceiling the graph has to fit under.
-      */
-      const LADDER = [0xffff, 0x7fff, 0x3fff, 0xfff, 0x3ff, 0xff];
-      let firstOK = -1;
-      for (const n of LADDER) {
-        const t = histRoundTrip(n);
-        if (t.ok) {
-          say(
-            "    filler=0x" + n.toString(16) + "  len=" + t.len +
-              "  refs=" + t.refs + "  OK  <- first size that round-trips",
-          );
-          firstOK = n;
-          break;
-        }
-        say("    filler=0x" + n.toString(16) + "  FAILED  " + t.why);
-        try {
-          history.replaceState(null, "");
-        } catch (e) {}
-      }
-
-      say("");
-      if (/deserialize/i.test(String(r.why))) {
-        say("    The throw came from history.state, not replaceState: the bytes");
-        say("    were stored and then refused on the way back out. On 14.02 the");
-        say("    same graph round-trips, so this is a firmware difference in the");
-        say("    deserialiser and no amount of grooming works around it.");
-      } else if (/replaceState/i.test(String(r.why))) {
-        say("    The throw came from replaceState, so the serialiser refused the");
-        say("    graph before it was ever stored. That is a size or shape limit,");
-        say("    and the ladder above is where it lifts.");
-      }
-      if (firstOK > 0) {
-        say("");
-        say("    Ceiling: filler <= 0x" + firstOK.toString(16) + " round-trips.");
-        say("    core.js uses 0xfffd. Shrinking the filler alone does not move the");
-        say("    forged cell -- it moves the write that lands on it -- so the");
-        say("    graph has to be re-derived at the new size, not just truncated.");
-      } else {
-        say("");
-        say("    Nothing in the ladder round-tripped, down to 0xff filler. That is");
-        say("    not a size limit -- history state is broken on this page. Check");
-        say("    that the URL is not a data: or file: document.");
-      }
+      /* free the stored copy before the next variant allocates its own */
+      try {
+        history.replaceState(null, "");
+      } catch (e) {}
     }
-    /* drop the serialised state so the measurement below sees a clean heap */
-    try {
-      history.replaceState(null, "");
-    } catch (e) {}
+
+    const exact = results["exact"];
+    const num = results["number-not-bigint"];
+    const noFill = results["no-filler"];
+    const min = results["minimal"];
+
+    say("");
+    if (exact.ok) {
+      say("    The exact graph round-trips. The serialiser is fine on this");
+      say("    firmware and a probe miss is placement, not the format.");
+    } else if (num.ok && !exact.ok) {
+      say("    BigInt is the break. The identical graph with a Number in place of");
+      say("    1n << 40n round-trips; with the BigInt it does not. replaceState");
+      say("    stores it and history.state cannot read it back, which is why the");
+      say("    throw arrives from the read and not the write.");
+      say("");
+      say("    The fix is one constant: FILLER_BIGINTS in core.js. A Number at");
+      say("    that slot keeps the array dense and the slot tagged, and the groom");
+      say("    never reads the filler's first element -- it is there to give the");
+      say("    serialiser one non-object per array.");
+    } else if (noFill.ok && !exact.ok) {
+      say("    The filler array is the break, not the BigInt: the same outer array");
+      say("    with outer[0] = null round-trips, and with the 0xfffd-slot filler it");
+      say("    does not. The deserialiser is choking on the nested array, not on");
+      say("    the scalar inside it.");
+    } else if (min.ok && !exact.ok) {
+      say("    Only the size of the graph breaks it. The minimal object round-trips");
+      say("    with the same reference pair and the same sentinel, so the");
+      say("    deserialiser is fine with the shape and refuses the bulk.");
+    } else if (!min.ok) {
+      say("    Even the minimal object fails. history state is broken on this page");
+      say("    for anything but the simplest value, which is not a graph problem --");
+      say("    the primitive needs a first stage that does not go through");
+      say("    replaceState at all.");
+    }
+    say("");
+    say("    ReplaceState stored every variant that reported a shape, so the");
+    say("    write side is fine in all of them. The failures above are reads.");
   } else {
     say("[0c] history round-trip skipped (?hist=0)");
   }

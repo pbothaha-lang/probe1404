@@ -110,28 +110,51 @@ The first stage of the primitive is not an allocation. It is a
 `history.state`, which deserialises it. If that round trip fails, nothing
 downstream can work, and the failure looks identical to a heap miss.
 
-Stage 0c does the round trip **in the same page load as the primitive** — same
-graph, no drain, no slab, no forged cell — and it runs *before* the headroom
-measurement, so the number stage 0d prints is what the groom actually has left:
+Stage 0c does the round trip **in the same page load as the primitive** — no
+drain, no slab, no forged cell — and it runs *before* the headroom measurement,
+so the number stage 0d prints is what the groom actually has left.
+
+r15 measured size and killed that theory outright: the exact graph failed and so
+did every filler count down to `0xff`. A few kilobytes is not a limit, so the
+break is in the *content*. r16 walks the graph apart instead:
 
 ```
-[0c] history state round-trip (the groom's first stage, alone)
-    exact graph  len=65536  refs=true  ctrl=-64000  OK
+[0c] history state round-trip -- which part of the graph breaks?
+    exact             FAILED  history.state TypeError: Unable to deserialize data.
+    number-not-bigint OK      [object Array] len=65536 refs=true ctrl=-64000 first=object firstLen=65533 first0=number
+    no-filler         OK      [object Array] len=65536 refs=true ctrl=-64000 first=- firstLen=- first0=-
+    minimal           OK      [object Object] len=- refs=true ctrl=- first=- firstLen=- first0=-
 ```
+
+Four variants, each one change from the one above:
+
+| variant | change |
+| --- | --- |
+| `exact` | core.js's graph, `1n << 40n` and all |
+| `number-not-bigint` | that BigInt replaced with the same value as a Number |
+| `no-filler` | `outer[0] = null`, nothing else |
+| `minimal` | a plain object holding the same ref pair and sentinel |
+
+Every branch prints the shape it actually got back — class, length, reference
+identity, sentinel, and the type of the filler's first slot — so a mismatch is
+never a bare `FAILED` with no numbers.
+
+* **`exact` OK** → the serialiser is fine; a probe miss is placement. Tune
+  `?g=slab:` / `?g=pred:`, one per run.
+* **`number-not-bigint` OK, `exact` FAILED** → the deserialiser cannot read back
+  a BigInt. The fix is one constant, `FILLER_BIGINTS` in `core.js`.
+* **`no-filler` OK, `exact` FAILED** → the nested filler array is the break, not
+  the scalar inside it.
+* **`minimal` FAILED too** → history state is broken on this page for anything
+  but the simplest value, and the primitive needs a first stage that does not go
+  through `replaceState`.
 
 `?hist=0` skips it.
 
-* **`OK`** → the serialiser is fine on this firmware and a probe failure is
-  placement, not the format. Tune `?g=slab:` / `?g=pred:`, one per run.
-* **`FAILED history.state TypeError: Unable to deserialize data.`** → 14.04's
-  WebKit cannot deserialise what it was handed, which is a firmware difference,
-  not a heap miss, and the graph has to shrink. `K`, `CONTROL_INDEX` and the
-  filler count are the levers, all constants at the top of `core.js`.
-
 `histtest.html` still exists as the standalone version — control object, the
-exact graph, that graph eight more times, a size ladder from `0x2ffff` filler
-down to `0x3ff`, and the exact graph again after 32 MB of drain churn. It needs
-a second page load, so it is the fallback, not the first move.
+exact graph eight times, a size ladder from `0x2ffff` filler down to `0x3ff`, and
+the exact graph again after 32 MB of drain churn. It needs a second page load,
+so it is the fallback, not the first move.
 
 #### Reading a run that died
 
