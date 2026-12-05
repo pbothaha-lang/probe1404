@@ -44,12 +44,12 @@
     Bump BUILD here and the script src in probe1404.html together. If the two
     ever disagree, the header shows it.
 */
-import { establishPrimitive } from "./core.js?v=r13";
-import { installWindowP, pairStatus } from "./mem.js?v=r13";
-import { int64 } from "./int64.js?v=r13";
-import { PS4 } from "./ps4_offsets.js?v=r13";
+import { establishPrimitive } from "./core.js?v=r14";
+import { installWindowP, pairStatus } from "./mem.js?v=r14";
+import { int64 } from "./int64.js?v=r14";
+import { PS4 } from "./ps4_offsets.js?v=r14";
 
-const BUILD = "r13";
+const BUILD = "r14";
 
 /* ------------------------------------------------------------------ report */
 
@@ -450,7 +450,7 @@ async function main() {
     say("[0] memory preflight skipped (?preflight=0)");
   }
 
-  /* -- stage 0b: what the groom costs, and what is left ------------------ */
+  /* -- stage 0b: the groom geometry ------------------------------------- */
 
   /*
       These defaults are core.js's own, repeated here rather than imported:
@@ -497,6 +497,109 @@ async function main() {
   const NEED_BYTES = GROOM_BYTES + GRAPH_BYTES;
 
   const mb = (n) => (n / 1048576).toFixed(1) + " MB";
+
+  /* -- stage 0c: can this WebKit round-trip the state object? ------------ */
+
+  /*
+      The groom's first stage is not an allocation. It is a
+      history.replaceState() of a graph whose exact shape matters, followed by
+      history.state, which deserialises it. If that round trip cannot happen on
+      an idle page then nothing downstream can work, and the failure looks
+      exactly like a heap miss -- which is what a hardware run reported:
+
+          SSV-PLACEMENT-MISS [1] TypeError:Unable to deserialize data.
+
+      That throw is core.js:942, history.state, before readBytes() has ever
+      touched the carrier. So it is measured here, alone, before the groom:
+      same graph, no drain, no slab, no forged cell.
+
+      It runs before the headroom measurement on purpose. The round trip
+      allocates a serialised copy and a deserialised copy of the graph and then
+      drops both, so whatever it leaves behind is what the groom actually has
+      to work with -- and the number printed after this should be the honest
+      one.
+
+      ?hist=0 skips it.
+  */
+  const HIST_REF = { marker: 0x51515151, kind: "serialized-reference" };
+  const HIST_SENTINEL = -64000;
+
+  function histBuild(fillerCount) {
+    const filler = new Array(fillerCount);
+    const huge = 1n << 40n;
+    filler[0] = huge;
+    for (let o = 1; o < fillerCount; o++) filler[o] = {};
+
+    const outer = new Array(0x10000);
+    outer[0] = filler;
+    outer[1] = HIST_REF;
+    outer[2] = HIST_REF;
+    outer[0xffff] = HIST_SENTINEL;
+    return outer;
+  }
+
+  function histRoundTrip(fillerCount) {
+    let g = null;
+    try {
+      g = histBuild(fillerCount);
+    } catch (e) {
+      return { ok: false, why: "build " + e.name + ": " + e.message };
+    }
+
+    try {
+      history.replaceState(g, "");
+    } catch (e) {
+      g = null;
+      return { ok: false, why: "replaceState " + e.name + ": " + e.message };
+    }
+    g = null;
+
+    let s;
+    try {
+      s = history.state;
+    } catch (e) {
+      return { ok: false, why: "history.state " + e.name + ": " + e.message };
+    }
+    if (s === null) return { ok: false, why: "state came back null" };
+
+    const out = {
+      ok: s.length === 0x10000 && s[1] === s[2] && s[0xffff] === HIST_SENTINEL,
+      len: s.length,
+      refs: s[1] === s[2],
+      ctrl: s[0xffff],
+    };
+    s = null;
+    return out;
+  }
+
+  if (params.get("hist") !== "0") {
+    say("[0c] history state round-trip (the groom's first stage, alone)");
+    const r = histRoundTrip(0xfffd);
+    if (r.ok) {
+      say(
+        "    exact graph  len=" + r.len + "  refs=" + r.refs +
+          "  ctrl=" + r.ctrl + "  OK",
+      );
+    } else {
+      say("    exact graph  FAILED  " + r.why);
+      if (/deserialize/i.test(String(r.why))) {
+        say("");
+        say("    14.04's WebKit cannot deserialise the graph that 14.02's can.");
+        say("    That is a firmware difference, not a heap miss, and no amount of");
+        say("    grooming works around it -- the graph has to shrink. K,");
+        say("    CONTROL_INDEX and the filler count are the levers, all constants");
+        say("    at the top of core.js.");
+      }
+    }
+    /* drop the serialised state so the measurement below sees a clean heap */
+    try {
+      history.replaceState(null, "");
+    } catch (e) {}
+  } else {
+    say("[0c] history round-trip skipped (?hist=0)");
+  }
+
+  /* -- stage 0d: how much room is actually left -------------------------- */
 
   let available = 0;
   let measured = false;
@@ -560,7 +663,7 @@ async function main() {
       return;
     }
   } else {
-    say("[0b] measurement skipped (?preflight=0)");
+    say("[0d] measurement skipped (?preflight=0)");
   }
 
   /* -- stage 1: the primitive ------------------------------------------ */
@@ -631,7 +734,7 @@ async function main() {
       say("    not, 14.04's WebKit is the difference and the graph has to shrink.");
     } else {
       say("    A placement failure is a heap-layout miss, not a refusal to");
-      say("    allocate. Stage 0b measured " + mb(available) + " free and the");
+      say("    allocate. Stage 0d measured " + mb(available) + " free and the");
       say("    groom needs " + mb(NEED_BYTES) + ", so there was room for the");
       say("    allocations themselves. What missed is where they landed.");
       say("");

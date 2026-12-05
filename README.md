@@ -103,33 +103,35 @@ GADGET-MOVED POP_RDI_RET  table=0x357a0 real=0x357b0 delta=+0x10
 A pattern with too few concrete bytes to be unique is reported as a miss rather
 than guessed. Guessing an address is how a console dies.
 
-#### histtest — can 14.04 round-trip the state object?
+#### Stage 0c — can 14.04 round-trip the state object?
 
 The first stage of the primitive is not an allocation. It is a
 `history.replaceState()` of a graph whose exact shape matters, followed by
 `history.state`, which deserialises it. If that round trip fails, nothing
 downstream can work, and the failure looks identical to a heap miss.
 
-`histtest.html` measures that round trip **on its own** — no modules, no groom,
-no forged cell:
+Stage 0c does the round trip **in the same page load as the primitive** — same
+graph, no drain, no slab, no forged cell — and it runs *before* the headroom
+measurement, so the number stage 0d prints is what the groom actually has left:
 
-1. A small control object.
-2. The exact graph `core.js` stores: a `0x10000`-slot outer array holding a
-   `0xfffd`-slot filler of one bigint and the rest empty objects, the same object
-   at index 1 and 2, and a sentinel at `0xffff`.
-3. That graph eight more times, to see whether it degrades.
-4. A size ladder from `0x2ffff` filler down to `0x3ff`, to find where the size
-   cap is.
-5. The exact graph, then 32 MB of drain churn, then read again.
+```
+[0c] history state round-trip (the groom's first stage, alone)
+    exact graph  len=65536  refs=true  ctrl=-64000  OK
+```
 
-Each step reports `len`, whether the serialiser preserved reference identity
-(`refs`), the sentinel, and build/store/read timings.
+`?hist=0` skips it.
 
-* **Everything round-trips** → the serialiser is fine on this firmware and a
-  probe failure is placement, not the format.
-* **`history.state` throws `TypeError: Unable to deserialize data.`** on an idle
-  page → 14.04's WebKit cannot deserialise what it was handed, which is a
-  firmware difference, not a heap miss, and the graph has to shrink.
+* **`OK`** → the serialiser is fine on this firmware and a probe failure is
+  placement, not the format. Tune `?g=slab:` / `?g=pred:`, one per run.
+* **`FAILED history.state TypeError: Unable to deserialize data.`** → 14.04's
+  WebKit cannot deserialise what it was handed, which is a firmware difference,
+  not a heap miss, and the graph has to shrink. `K`, `CONTROL_INDEX` and the
+  filler count are the levers, all constants at the top of `core.js`.
+
+`histtest.html` still exists as the standalone version — control object, the
+exact graph, that graph eight more times, a size ladder from `0x2ffff` filler
+down to `0x3ff`, and the exact graph again after 32 MB of drain churn. It needs
+a second page load, so it is the fallback, not the first move.
 
 #### Reading a run that died
 
